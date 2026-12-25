@@ -21,9 +21,56 @@ const BGM_DIR = path.join(ROOT, 'bgm');
 let PYTHON = 'python';
 let CUDA_OK = false;
 let NVENC_OK = false;
-const SEP_ROOT = path.join(os.tmpdir(), 'varc-separate');
 const THUMB_DIR = path.join(os.tmpdir(), 'varc-thumbs');
 const LOG_FILE = path.join(HOME, '.varc', 'varc.log');
+const SEP_CHUNK_SEC = Math.max(30, Math.min(600, Number(process.env.VARC_SEP_CHUNK) || 120));
+// 同机 GPU 人声分离只跑 1 个 worker：GTX 1050 Ti 4GB 显存 + 12GB 内存下多开只会争抢资源
+const SEP_CONCURRENCY = 1;
+
+function freeBytes(dir) {
+  try {
+    if (typeof fs.statfsSync === 'function') {
+      const s = fs.statfsSync(dir);
+      return s.bavail * s.bsize;
+    }
+  } catch (_) {}
+  return 0;
+}
+function canWrite(dir) {
+  try {
+    const probe = path.join(dir, '.varc-w-' + process.pid);
+    fs.writeFileSync(probe, 'ok');
+    fs.unlinkSync(probe);
+    return true;
+  } catch (_) { return false; }
+}
+function chooseSepRoot() {
+  if (process.env.VARC_SEP_ROOT) {
+    const d = path.resolve(process.env.VARC_SEP_ROOT);
+    fs.mkdirSync(d, { recursive: true });
+    return d;
+  }
+  const candidates = new Set();
+  if (process.platform === 'win32') {
+    for (let c = 67; c <= 90; c++) {
+      const root = String.fromCharCode(c) + ':\\';
+      try { if (fs.statSync(root).isDirectory()) candidates.add(root); } catch (_) {}
+    }
+  } else {
+    candidates.add('/');
+    candidates.add(os.homedir());
+  }
+  let best = null, bestFree = -1;
+  for (const root of candidates) {
+    if (!canWrite(root)) continue;
+    const fb = freeBytes(root);
+    if (fb > bestFree) { bestFree = fb; best = root; }
+  }
+  const base = best ? path.join(best, 'varc-separate') : path.join(os.tmpdir(), 'varc-separate');
+  try { fs.mkdirSync(base, { recursive: true }); } catch (_) {}
+  return canWrite(base) ? base : path.join(os.tmpdir(), 'varc-separate');
+}
+const SEP_ROOT = chooseSepRoot();
 
 function logLine(msg) {
   const line = `[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${msg}`;
@@ -79,8 +126,8 @@ function loadBgmLibrary() {
 }
 function checkDemucs() {
   return new Promise((resolve) => {
-    execFile(PYTHON, ['-c', 'import demucs; print("ok")'], { windowsHide: true, timeout: 15000 },
-      (e, out) => resolve(!e && out.includes('ok')));
+    execFile(PYTHON, ['-c', 'import demucs, soundfile; print("ok")'], { windowsHide: true, timeout: 15000 },
+      (e, out) => resolve(!e && out.includes('ok') && fs.existsSync(path.join(ROOT, 'scripts', 'sep_worker.py'))));
   });
 }
 
@@ -639,44 +686,60 @@ function drain() {
   });
 }
 
-function separateVocals(input, onProgress, onChild) {
+function separateVocals(input, onProgress, onChild, duration) {
   return new Promise((resolve, reject) => {
+    const worker = path.join(ROOT, 'scripts', 'sep_worker.py');
+    if (!fs.existsSync(worker)) {
+      return reject(new Error('缺少人声分离模块 scripts/sep_worker.py'));
+    }
     const sepDir = path.join(SEP_ROOT, 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
     fs.mkdirSync(sepDir, { recursive: true });
     const logFile = path.join(sepDir, 'demucs.log');
-    const sepArgs = ['-m', 'demucs', '--two-stems=vocals', '-o', sepDir];
-    if (CUDA_OK) sepArgs.push('-d', 'cuda');
-    sepArgs.push(input);
-    logLine(`AI 人声分离启动（${CUDA_OK ? 'GPU/CUDA' : 'CPU'}）：${path.basename(input)}`);
+    const vocalsFile = path.join(sepDir, 'vocals.wav');
+    const sepArgs = [
+      worker,
+      '--input', input,
+      '--output', vocalsFile,
+      '--ffmpeg', FFMPEG,
+      '--device', CUDA_OK ? 'cuda' : 'cpu',
+      '--chunk', String(SEP_CHUNK_SEC),
+      '--duration', String(Math.max(0, Number(duration) || 0)),
+    ];
+    logLine(`AI 人声分离启动（${CUDA_OK ? 'GPU/CUDA' : 'CPU'}，流式分块 ${SEP_CHUNK_SEC}s，` +
+      `临时盘 ${SEP_ROOT}）：${path.basename(input)}`);
     const child = spawn(PYTHON, sepArgs, { windowsHide: true });
     if (onChild) onChild(child);
-    let stderr = '';
+    let text = '';
+    let outBuf = '';
+    let done = false;
     let lastPct = 0;
-    const report = (d) => {
-      stderr += d.toString();
-      if (stderr.length > 40000) stderr = stderr.slice(-40000);
-      try { fs.appendFileSync(logFile, d); } catch (_) {}
-      if (!onProgress) return;
-      const chunks = stderr.split(/[\r\n]/);
-      for (let i = chunks.length - 1; i >= 0; i--) {
-        const m = /(\d{1,3})%\s*\|/.exec(chunks[i]) || /(\d{1,3})%/.exec(chunks[i]);
-        if (m) {
+    const report = (d, isStdout) => {
+      const s = d.toString();
+      try { fs.appendFileSync(logFile, s); } catch (_) {}
+      text += s;
+      if (text.length > 40000) text = text.slice(-40000);
+      if (!isStdout) return;
+      outBuf += s;
+      const lines = outBuf.split(/\r?\n/);
+      outBuf = lines.pop() || '';
+      for (const raw of lines) {
+        const line = raw.trim();
+        const m = /^VARC_SEP\|(\d{1,3})\|/.exec(line);
+        if (m && onProgress) {
           const pct = Math.max(lastPct, Math.min(99, parseInt(m[1], 10)));
           lastPct = pct;
           onProgress(pct);
-          return;
         }
+        if (line.startsWith('VARC_SEP_DONE|')) done = true;
       }
     };
-    child.stderr.on('data', report);
-    child.stdout.on('data', report);
+    child.stdout.on('data', (d) => report(d, true));
+    child.stderr.on('data', (d) => report(d, false));
     child.on('error', (e) => reject(new Error('无法启动人声分离: ' + e.message)));
     child.on('close', (code) => {
       if (code !== 0) {
-        const lines = stderr.split(/[\r\n]/)
-          .map((s) => s.trim())
-          .filter((s) => s && !/\d{1,3}\s*%\|/.test(s) && !/\d+\.\d+\/\d+\.\d+/.test(s))
-          .filter((s) => !/^(Selected model|Separated tracks|Separating track|Will use |Using |Loading |Downloading|htdemucs)/i.test(s));
+        const lines = text.split(/[\r\n]/).map((s) => s.trim())
+          .filter((s) => s && !/^VARC_SEP\|/.test(s));
         const real = lines.filter((s) => /error|exception|traceback|memory|cuda|failed|killed|abort|permission/i.test(s));
         const clean = (real.length ? real : lines).slice(-3).join(' | ').slice(0, 320);
         const hint = clean || (`进程异常退出（退出码 ${code}，常见于任务被取消、内存不足或临时盘空间不足）`);
@@ -684,12 +747,10 @@ function separateVocals(input, onProgress, onChild) {
         logLine(`AI 人声分离失败：${err.message}`);
         return reject(err);
       }
-      const base = path.basename(input, path.extname(input));
-      const hit = ['vocals.wav', 'vocals.flac', 'vocals.mp3']
-        .map((f) => path.join(sepDir, 'htdemucs', base, f))
-        .find((p) => fs.existsSync(p));
-      if (hit) resolve({ vocalsFile: hit, sepDir });
-      else reject(new Error('未找到分离出的人声文件'));
+      if (!done || !fs.existsSync(vocalsFile) || fs.statSync(vocalsFile).size < 1000) {
+        return reject(new Error(`未找到分离出的人声文件（详细日志：${logFile}）`));
+      }
+      resolve({ vocalsFile, sepDir });
     });
   });
 }
@@ -730,6 +791,12 @@ function runJob(job) {
       }
       item.probe = { width: probe.width, height: probe.height, duration: probe.duration };
       const audioOpts = {};
+      const bgmPicked = resolveBgm(job.cfg, item.name, probe.duration);
+      const ch = CHANNELS[job.cfg.channel] || CHANNELS.general;
+      const wantBeat = bgmPicked && job.cfg.bgmMode !== 'manual' &&
+        (job.cfg.bgmBeatSync === undefined ? ch.beatSync : !!job.cfg.bgmBeatSync);
+      // CPU 镜头切点检测与 GPU 人声分离并行，避免串行叠加耗时
+      const cuePromise = wantBeat ? detectCuePoints(item.path) : null;
       if (job.cfg.vocalOnly) {
         item.stage = 'AI 分离人声…';
         item.sepProgress = 0;
@@ -740,21 +807,18 @@ function runJob(job) {
             lastSepLog = p;
             logLine(`[${job.id}] AI 人声分离（${CUDA_OK ? 'GPU' : 'CPU'}） ${p}%`);
           }
-        }, (c) => { job.sepChild = c; });
+        }, (c) => { job.sepChild = c; }, probe.duration);
         job.sepChild = null;
         audioOpts.vocalsFile = sep.vocalsFile;
         item.sepDir = sep.sepDir;
         item.sepProgress = 100;
         logLine(`[${job.id}] AI 人声分离完成，开始画幅转换`);
       }
-      const bgmPicked = resolveBgm(job.cfg, item.name, probe.duration);
       if (bgmPicked) {
         audioOpts.bgmFile = bgmPicked.file;
         audioOpts.bgmGainDb = bgmPicked.track.gainDb || 0;
-        const ch = CHANNELS[job.cfg.channel] || CHANNELS.general;
-        const wantBeat = job.cfg.bgmBeatSync === undefined ? ch.beatSync : !!job.cfg.bgmBeatSync;
-        if (wantBeat && job.cfg.bgmMode !== 'manual') {
-          const cues = await detectCuePoints(item.path);
+        if (wantBeat) {
+          const cues = await cuePromise;
           const sync = computeBeatSync(cues, bgmPicked.track);
           if (sync) {
             audioOpts.bgmTempo = sync.tempo;
@@ -881,6 +945,7 @@ const server = http.createServer(async (req, res) => {
         ffmpeg: FFMPEG, ffprobe: FFPROBE, cwd: ROOT,
         gpuEncode: NVENC_OK, cuda: CUDA_OK,
         defaultEncoder: NVENC_OK ? 'h264_nvenc' : 'libx264', python: PYTHON,
+        sepRoot: SEP_ROOT, sepChunkSec: SEP_CHUNK_SEC, sepConcurrency: SEP_CONCURRENCY,
         channels: CHANNELS,
       });
     }
@@ -1237,6 +1302,14 @@ function cleanupTemp() {
       }
     }
   }
+  if (fs.existsSync(SEP_ROOT)) {
+    for (const entry of fs.readdirSync(SEP_ROOT, { withFileTypes: true })) {
+      const full = path.join(SEP_ROOT, entry.name);
+      if (now - entry.mtimeMs > 24 * 3600 * 1000) {
+        try { fs.rmSync(full, { recursive: true, force: true }); } catch (_) {}
+      }
+    }
+  }
 }
 
 const LOCAL_URL = `http://127.0.0.1:${PORT}`;
@@ -1261,6 +1334,7 @@ server.listen(PORT, '127.0.0.1', () => {
   runtimeReady.then(() => {
     logLine(`视频比例转换工具已启动: ${LOCAL_URL}`);
     logLine(`ffmpeg: ${FFMPEG}`);
+    logLine(`人声分离临时盘: ${SEP_ROOT}（分块 ${SEP_CHUNK_SEC}s，并发 ${SEP_CONCURRENCY}）`);
     logLine(`日志文件: ${LOG_FILE}`);
     if (process.platform === 'win32' && !process.env.NO_BROWSER) {
       spawn('cmd', ['/c', 'start', '', LOCAL_URL], { windowsHide: true, detached: true, stdio: 'ignore' })

@@ -519,7 +519,7 @@ function renderJobs(jobs) {
           <span class="progress-pct">${pct}<small>%</small></span>
         </div>
         <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-        ${isSep ? '<div class="progress-note">AI 人声分离在 GPU 或 CPU 上运行，进度会实时更新；分离完成后自动进入画幅转换。</div>' : ''}
+        ${isSep ? '<div class="progress-note">AI 人声分离采用流式分块（单 GPU worker，按块实时上报进度），内存占用与视频长度无关；分离完成后自动进入画幅转换。</div>' : ''}
       </div>` : '';
       return `<div class="result-item ${coverHtml ? 'has-cover' : ''}">
         ${coverHtml}

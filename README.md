@@ -76,6 +76,13 @@
 3. **BGM 曲库扩充与音量修复**：CC0 无版权曲目从 12 首扩充至 **70 首**；为每首曲子计算响度归一化增益（`gainDb`）与 BPM / 第一拍相位，默认音量提升至 `-10 dB`，彻底解决「背景音几乎听不见」。
 4. **发布渠道与自动卡点 BGM**：新增发布渠道选择（YouTube / Shorts / TikTok·抖音 / Reels / 小红书 / B站 / 通用），可一键套用推荐画幅与清晰度；自动匹配按渠道风格、节奏能量与视频内容选曲，并检测视频镜头切点，微调 BGM 节拍速度（`atempo`）与起始偏移，使第一拍对齐首个切点；结果中显示匹配曲目与卡点信息。
 
+### 2026-12-26 补充（流式分块人声分离与并发策略）
+
+1. **流式分块人声分离**：`scripts/sep_worker.py` 取代 Demucs CLI 全曲加载方式。模型只加载一次，音频通过 FFmpeg 以 `f32le` 管道按 120 秒分块解码、推理、写盘，只输出 `vocals.wav`；分块间 1.5 秒重叠 + 线性交叉淡入淡出，内存占用与视频长度无关，彻底解决长视频「卡 99%」的问题。
+2. **临时盘自动选择**：分离临时目录不再固定落在 C 盘 `%TEMP%`，而是启动时自动选择剩余空间最大的可写盘（如 `G:\varc-separate`），避免 C 盘空间不足导致写盘与换页瓶颈。
+3. **按块实时进度**：worker 输出 `VARC_SEP|<百分比>|<块序号>/<总块数>|<阶段>`，服务解析后实时更新界面进度条与日志，不再出现长时间停在 99% 的假死观感。
+4. **并发策略**：当前硬件（GTX 1050 Ti 4GB / i5-4460 / 12GB RAM）下 GPU 人声分离固定为 **1 个 worker**，不做同机多进程 Demucs 并发；多开会争抢 4GB 显存与有限内存而变慢。队列串行执行，仅把 CPU 镜头切点检测与 GPU 人声分离并行以节省时间，NVENC 编码仍与分离串行避免显存争抢。更高配置可运行多个独立实例（各自设置 `VARC_SEP_ROOT` 与 `VARC_DATA_DIR`），建议每实例 ≥8GB 显存、≥32GB RAM 与 NVMe。
+
 ---
 
 ## 三、怎么部署
@@ -130,6 +137,8 @@ python -m pip install demucs torch numpy scipy soundfile
 | `FFMPEG_PATH` / `FFPROBE_PATH` | 手动指定 ffmpeg / ffprobe 可执行文件路径 |
 | `VARC_ROOT` | 指定界面与 BGM 资源根目录（打包程序内部使用） |
 | `VARC_DATA_DIR` | 指定打包程序解压资源的目标目录，默认 `~/.varc/app-<版本>` |
+| `VARC_SEP_ROOT` | 指定人声分离临时目录；不设置时自动选择剩余空间最大的可写盘 |
+| `VARC_SEP_CHUNK` | 流式分离分块时长（秒），默认 `120` |
 | `NO_BROWSER=1` | 启动时不自动打开浏览器 |
 
 ---
@@ -200,7 +209,9 @@ VARC/
 │   ├── library.json       # 70 首 CC0 曲目索引（作者/授权/来源/时长/增益/BPM/卡点相位）
 │   └── bgm*.mp3           # 无版权背景音乐文件
 ├── sea/main.js            # SEA 单文件入口：解压内置资源并启动服务
-├── scripts/build-release.mjs  # 三平台打包脚本
+├── scripts/
+│   ├── sep_worker.py          # 流式分块人声分离 worker（单模型加载、按块推理与写盘）
+│   └── build-release.mjs      # 三平台打包脚本
 ├── start.bat              # Windows 源码启动脚本
 ├── .gitignore
 └── README.md

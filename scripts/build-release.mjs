@@ -65,13 +65,13 @@ function untargz(src, dest) {
     'import sys,tarfile; tarfile.open(sys.argv[1],"r:gz").extractall(sys.argv[2])',
     src, dest]);
 }
-function walk(dir, relBase = '') {
+function walk(dir, relBase = '', exts = null) {
   const out = [];
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, e.name);
     const rel = relBase ? `${relBase}/${e.name}` : e.name;
-    if (e.isDirectory()) out.push(...walk(full, rel));
-    else out.push(rel);
+    if (e.isDirectory()) out.push(...walk(full, rel, exts));
+    else if (!exts || exts.includes(path.extname(e.name))) out.push(rel);
   }
   return out;
 }
@@ -127,11 +127,16 @@ ensureDir(CACHE);
 const assets = [
   ...walk(path.join(ROOT, 'public'), 'public'),
   ...walk(path.join(ROOT, 'bgm'), 'bgm'),
+  ...walk(path.join(ROOT, 'scripts'), 'scripts', ['.py']),
 ];
 const hash = crypto.createHash('sha256');
 for (const rel of assets) {
   hash.update(rel);
   hash.update(String(fs.statSync(path.join(ROOT, rel.replace(/\//g, path.sep))).size));
+}
+for (const src of ['server.js', 'sea/main.js']) {
+  hash.update(src);
+  hash.update(fs.readFileSync(path.join(ROOT, src.replace(/\//g, path.sep))));
 }
 const VERSION = '1.0.0-' + hash.digest('hex').slice(0, 8);
 const manifest = { version: VERSION, assets };
