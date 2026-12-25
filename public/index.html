@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>视频比例转换 · 本地轻量工具</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">16:9</div>
+    <div>
+      <h1>视频比例转换</h1>
+      <p>直连本机 FFmpeg · 无上传 · 精确控制码率，告别臃肿导出</p>
+    </div>
+  </div>
+  <div class="env" id="envBadge">正在检测 FFmpeg…</div>
+</header>
+
+<main class="layout">
+  <!-- 左：来源 -->
+  <section class="panel">
+    <div class="panel-head">
+      <span class="step">1</span>
+      <h2>选择视频</h2>
+      <span class="hint" id="selectedCount">已选 0 个</span>
+    </div>
+
+    <div class="drop-zone" id="dropZone">
+      <span class="drop-icon">⬇</span>
+      <div><b>直接把视频文件或文件夹拖到这里</b><span>自动识别画幅与时长 · 支持批量</span></div>
+    </div>
+    <div class="drop-status hidden" id="dropStatus"></div>
+
+    <div class="sub-block">
+      <label class="label">浏览本地目录</label>
+      <div class="path-row">
+        <input id="dirInput" type="text" placeholder="粘贴文件夹路径，回车进入（如 G:\视频）">
+        <button id="goDir" class="btn-mini">进入</button>
+        <button id="upDir" class="btn-mini" title="上一级">↑</button>
+      </div>
+      <div class="filebox" id="dirBrowser">
+        <div class="empty">输入目录路径并回车，或点击下方常用位置</div>
+      </div>
+      <div class="quick-dirs">
+        <button class="chip" data-dir="HOME">主目录</button>
+        <button class="chip" data-dir="DESKTOP">桌面</button>
+        <button class="chip" data-dir="VIDEOS">视频</button>
+        <button class="chip" data-dir="DOWNLOADS">下载</button>
+      </div>
+    </div>
+
+    <div class="sub-block">
+      <label class="label">或直接粘贴完整文件路径（每行一个）</label>
+      <textarea id="pathPaste" rows="2" placeholder="G:\素材\clip01.mp4"></textarea>
+      <button id="addPaths" class="btn-mini">添加路径</button>
+    </div>
+
+    <div class="sub-block grow">
+      <div class="label-row">
+        <label class="label">待转换队列</label>
+        <button id="clearSelected" class="link-btn">清空</button>
+      </div>
+      <div class="selected-list" id="selectedList">
+        <div class="empty">勾选上方文件，或粘贴文件路径加入队列</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 右：参数 -->
+  <section class="panel">
+    <div class="panel-head">
+      <span class="step">2</span>
+      <h2>转换设置</h2>
+      <span class="hint" id="targetSizeHint">目标尺寸 —</span>
+    </div>
+
+    <div class="sub-block">
+      <label class="label">目标画幅比例</label>
+      <div class="ratio-grid" id="ratioGrid">
+        <button class="ratio-btn active" data-ratio="16:9"><b>16:9</b><span>横屏 · YouTube</span></button>
+        <button class="ratio-btn" data-ratio="9:16"><b>9:16</b><span>竖屏 · 短视频</span></button>
+        <button class="ratio-btn" data-ratio="1:1"><b>1:1</b><span>方形 · 信息流</span></button>
+        <button class="ratio-btn" data-ratio="4:5"><b>4:5</b><span>竖版 · 图文</span></button>
+        <button class="ratio-btn" data-ratio="4:3"><b>4:3</b><span>传统横屏</span></button>
+        <button class="ratio-btn" data-ratio="21:9"><b>21:9</b><span>超宽银幕</span></button>
+        <button class="ratio-btn" data-ratio="custom"><b>自定义</b><span>任意比例</span></button>
+      </div>
+      <div class="inline-input hidden" id="customRatioRow">
+        <input id="customRatio" type="text" value="2.35:1" placeholder="如 2.35:1 或 1.85">
+        <span class="note">宽 : 高</span>
+      </div>
+    </div>
+
+    <div class="sub-block">
+      <label class="label">输出尺寸</label>
+      <div class="seg" id="sizeSeg">
+        <button class="seg-btn active" data-size="auto">自动（保持原像素量）</button>
+        <button class="seg-btn" data-size="short720">短边 720</button>
+        <button class="seg-btn" data-size="short1080">短边 1080</button>
+        <button class="seg-btn" data-size="short2160">短边 2160</button>
+        <button class="seg-btn" data-size="custom">自定义</button>
+      </div>
+      <div class="inline-input hidden" id="customSizeRow">
+        <input id="customW" type="number" value="1920" min="2" step="2" placeholder="宽">
+        <span>×</span>
+        <input id="customH" type="number" value="1080" min="2" step="2" placeholder="高">
+        <span class="note">偶数像素</span>
+      </div>
+    </div>
+
+    <div class="sub-block">
+      <label class="label">画幅填充方式</label>
+      <div class="fill-grid" id="fillGrid">
+        <button class="fill-btn active" data-fill="black">
+          <svg viewBox="0 0 64 36"><rect width="64" height="36" fill="#111827"/><rect x="21" y="2" width="22" height="32" fill="#60a5fa"/></svg>
+          <b>黑边</b><span>留黑框，无裁切</span>
+        </button>
+        <button class="fill-btn" data-fill="color">
+          <svg viewBox="0 0 64 36"><rect width="64" height="36" fill="#e5e7eb"/><rect x="21" y="2" width="22" height="32" fill="#60a5fa"/></svg>
+          <b>纯色填充</b><span>自选背景色</span>
+        </button>
+        <button class="fill-btn" data-fill="blur">
+          <svg viewBox="0 0 64 36"><rect width="64" height="36" fill="#93c5fd"/><rect x="21" y="2" width="22" height="32" fill="#3b82f6"/></svg>
+          <b>模糊填充</b><span>背景放大虚化</span>
+        </button>
+        <button class="fill-btn" data-fill="crop">
+          <svg viewBox="0 0 64 36"><rect width="64" height="36" fill="#3b82f6"/><rect x="2" y="2" width="60" height="32" fill="none" stroke="#fff" stroke-dasharray="3 2"/></svg>
+          <b>裁剪铺满</b><span>无黑边，裁掉多余</span>
+        </button>
+        <button class="fill-btn" data-fill="stretch">
+          <svg viewBox="0 0 64 36"><rect width="64" height="36" fill="#60a5fa"/><circle cx="32" cy="18" r="9" fill="none" stroke="#fff"/></svg>
+          <b>拉伸铺满</b><span>画面变形（不推荐）</span>
+        </button>
+      </div>
+
+      <!-- 各模式附加选项 -->
+      <div class="opts hidden" id="optColor">
+        <label class="label">背景颜色</label>
+        <div class="color-row">
+          <input type="color" id="fillColor" value="#1f2937">
+          <input type="text" id="fillColorHex" value="#1f2937" maxlength="7">
+          <button class="chip" data-color="#000000">黑</button>
+          <button class="chip" data-color="#ffffff">白</button>
+          <button class="chip" data-color="#1f2937">深灰</button>
+          <button class="chip" data-color="#f3f4f6">浅灰</button>
+        </div>
+      </div>
+      <div class="opts hidden" id="optBlur">
+        <div class="slider-row">
+          <label>模糊强度 <em id="blurVal">45</em></label>
+          <input type="range" id="blurRange" min="0" max="100" value="45">
+        </div>
+        <div class="slider-row">
+          <label>背景压暗 <em id="dimVal">-0.10</em></label>
+          <input type="range" id="dimRange" min="-40" max="20" value="-10">
+        </div>
+      </div>
+      <div class="opts hidden" id="optCrop">
+        <div class="slider-row">
+          <label>水平焦点 <em id="fxVal">50%</em></label>
+          <input type="range" id="fxRange" min="0" max="100" value="50">
+        </div>
+        <div class="slider-row">
+          <label>垂直焦点 <em id="fyVal">50%</em></label>
+          <input type="range" id="fyRange" min="0" max="100" value="50">
+        </div>
+        <div class="note">竖屏转横屏裁切时，垂直焦点调到 25%~35% 通常能保留人脸。</div>
+      </div>
+    </div>
+
+    <div class="sub-block">
+      <label class="label">画质与体积（决定文件大小）</label>
+      <label class="check-row compact">
+        <input type="checkbox" id="lossless">
+        <span><b>原画质不压缩（无损）</b><small>不额外有损压缩，文件会明显变大；改变画幅时仍需画面重采样</small></span>
+      </label>
+      <div class="two-col">
+        <div>
+          <span class="mini-label">视频编码</span>
+          <select id="encoder">
+            <option value="libx264">H.264 / x264（兼容最好）</option>
+            <option value="h264_nvenc">H.264 / NVENC（N 卡加速）</option>
+          </select>
+        </div>
+        <div>
+          <span class="mini-label">压缩速度</span>
+          <select id="preset">
+            <option value="fast">fast（快，体积略大）</option>
+            <option value="medium" selected>medium（均衡）</option>
+            <option value="slow">slow（慢，体积更小）</option>
+          </select>
+        </div>
+      </div>
+      <div class="slider-row">
+        <label>画质 CRF <em id="crfVal">22 · 均衡</em></label>
+        <input type="range" id="crfRange" min="16" max="32" value="22">
+        <div class="scale-note"><span>16 更清晰 / 更大</span><span>32 更省体积</span></div>
+      </div>
+      <div class="two-col">
+        <div>
+          <span class="mini-label">最大码率限制（kbps，0 不限）</span>
+          <input id="maxRate" type="number" min="0" step="100" value="0" placeholder="如 4000">
+        </div>
+        <div>
+          <span class="mini-label">音频处理</span>
+          <select id="audioMode">
+            <option value="copy">直接复制（推荐：无损、不增体积）</option>
+            <option value="aac">重编码 AAC 128k</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="sub-block">
+      <label class="label">音频处理 · 去 BGM / 配乐</label>
+      <label class="check-row">
+        <input type="checkbox" id="vocalOnly">
+        <span><b>去掉背景音乐 BGM，只保留人声</b><small>AI 分离人声（Demucs），处理较慢，适合纯人声或重新配乐</small></span>
+      </label>
+
+      <div class="bgm-mode-row">
+        <span class="mini-label">背景音乐 BGM（内置无版权曲库）</span>
+        <div class="seg" id="bgmModeSeg">
+          <button class="seg-btn active" data-bgm="none">不使用</button>
+          <button class="seg-btn" data-bgm="auto">自动匹配</button>
+          <button class="seg-btn" data-bgm="manual">手动选择</button>
+        </div>
+      </div>
+
+      <div class="opts hidden" id="bgmOpts">
+        <div class="slider-row">
+          <label>BGM 音量 <em id="bgmVolVal">-18 dB</em></label>
+          <input type="range" id="bgmVolume" min="-36" max="-6" value="-18">
+          <div class="scale-note"><span>更轻，不盖人声</span><span>更响</span></div>
+        </div>
+        <div id="bgmAutoBox" class="hidden">
+          <div class="mini-label">自动匹配结果（按文件名与时长）</div>
+          <div class="bgm-auto-line" id="bgmAutoHint">选择视频后显示</div>
+        </div>
+        <div id="bgmManualBox" class="hidden">
+          <div class="mini-label">选择无版权曲目（CC0 · 可商用 / YouTube 可用）</div>
+          <select id="bgmSelect"></select>
+          <div class="bgm-meta" id="bgmMeta"></div>
+          <audio id="bgmPlayer" controls preload="none" class="bgm-audio"></audio>
+        </div>
+        <div class="bgm-actions">
+          <button class="btn-mini" id="importBgmBtn">导入本地音乐</button>
+          <input type="file" id="bgmFileInput" accept="audio/*" multiple class="hidden">
+          <span class="note">也可导入自己从 YouTube 音乐库下载的免费音频</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="sub-block">
+      <label class="label">输出目录</label>
+      <div class="path-row">
+        <input id="outDir" type="text" placeholder="留空 = 与源文件同目录（临时副本输出到「视频\\比例转换输出」）">
+        <button id="pickOutDir" class="btn-mini">同目录</button>
+      </div>
+      <details class="cmd-details">
+        <summary>查看将执行的 FFmpeg 命令</summary>
+        <pre id="cmdPreview">选择视频后显示</pre>
+      </details>
+      <button id="startBtn" class="start-btn">开始转换</button>
+    </div>
+  </section>
+</main>
+
+<section class="panel jobs-panel">
+  <div class="panel-head">
+    <span class="step">3</span>
+    <h2>转换进度与结果</h2>
+    <span class="hint" id="jobsHint">尚无任务</span>
+    <button id="clearJobs" class="cancel-btn" style="margin-left:0">清空记录</button>
+  </div>
+  <div id="jobsList" class="jobs-list">
+    <div class="empty">开始转换后，这里显示实时进度与「源文件 vs 输出」体积对比</div>
+  </div>
+</section>
+
+<div class="drop-overlay hidden" id="dropOverlay">
+  <div class="drop-overlay-box">
+    <div class="drop-overlay-icon">⬇</div>
+    <b>松开鼠标，自动识别视频</b>
+    <span>支持多个视频文件，或直接拖入整个文件夹</span>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

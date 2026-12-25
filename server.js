@@ -1,0 +1,908 @@
+/**
+ * 视频比例转换工具 - 本地服务
+ * 仅依赖 Node.js 内置模块 + 本机 ffmpeg / ffprobe，无第三方包、无上传、无云端。
+ */
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn, execFile } = require('child_process');
+
+const ROOT = __dirname;
+const PUBLIC = path.join(ROOT, 'public');
+const PORT = Number(process.env.PORT) || 9527;
+const TEMP_ROOT = path.join(os.tmpdir(), 'video-ratio-converter');
+const TEMP_TTL_MS = 30 * 60 * 1000; // 临时上传副本保留 30 分钟
+const HOME = process.env.USERPROFILE || process.env.HOME || ROOT;
+const DEFAULT_OUT_DIR = process.env.VRC_OUT_DIR || path.join(HOME, 'Videos', '比例转换输出');
+const dragCache = new Map(); // "name|size" -> 真实路径
+const BGM_DIR = path.join(ROOT, 'bgm');
+const PYTHON = 'python';
+const SEP_ROOT = path.join(os.tmpdir(), 'varc-separate');
+
+function loadBgmLibrary() {
+  try {
+    const list = JSON.parse(fs.readFileSync(path.join(BGM_DIR, 'library.json'), 'utf8'));
+    return list.filter((x) => fs.existsSync(path.join(BGM_DIR, x.file)));
+  } catch (_) { return []; }
+}
+function checkDemucs() {
+  return new Promise((resolve) => {
+    execFile(PYTHON, ['-c', 'import demucs; print("ok")'], { windowsHide: true, timeout: 15000 },
+      (e, out) => resolve(!e && out.includes('ok')));
+  });
+}
+function matchBgm(cfg, name, duration) {
+  const lib = loadBgmLibrary();
+  if (!lib.length) return null;
+  const n = String(name || '').toLowerCase();
+  let style = '';
+  if (/beast|love|romance|story|情感|爱情|故事|husband|heart|melancholic|sad|感人的?|虐/.test(n)) style = 'emotional';
+  else if (/travel|vlog|city|happy|fun|comedy|搞笑|旅行|日常|开心|upbeat/.test(n)) style = 'upbeat';
+  else if (/study|chill|lofi|夜|安静|学习|放松|咖啡/.test(n)) style = 'chill';
+  else if (/nature|forest|cinema|film|风景|大片|纪录片|预告/.test(n)) style = 'cinematic';
+  if (!style) {
+    if (duration > 180) style = 'cinematic';
+    else if (duration > 60) style = 'emotional';
+    else style = 'upbeat';
+  }
+  const pool = lib.filter((x) => x.style === style);
+  const candidates = pool.length ? pool : lib;
+  let h = 0;
+  for (const ch of n) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  // 优先时长接近视频的曲目，再用文件名哈希做确定性选择
+  const sorted = candidates.slice().sort((a, b) => Math.abs((a.duration || 60) - duration) - Math.abs((b.duration || 60) - duration));
+  return sorted[h % Math.min(sorted.length, Math.max(1, Math.ceil(sorted.length / 2)))] || candidates[0];
+}
+
+// ---------- 查找 ffmpeg / ffprobe ----------
+function findBin(name) {
+  const candidates = [
+    path.join('D:\\Program Files\\ffmpeg-8.0-essentials_build\\bin', name + '.exe'),
+    path.join('C:\\Program Files\\ffmpeg\\bin', name + '.exe'),
+    path.join('C:\\ffmpeg\\bin', name + '.exe'),
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return name; // 交给 PATH
+}
+const FFMPEG = findBin('ffmpeg');
+const FFPROBE = findBin('ffprobe');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.png': 'image/png',
+};
+
+const VIDEO_EXT = new Set([
+  '.mp4', '.mov', '.mkv', '.avi', '.webm', '.m4v', '.flv', '.wmv',
+  '.ts', '.mts', '.m2ts', '.mpg', '.mpeg', '.3gp', '.ogv',
+]);
+
+function json(res, data, code = 200) {
+  const body = JSON.stringify(data);
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (c) => {
+      raw += c;
+      if (raw.length > 2 * 1024 * 1024) reject(new Error('请求过大'));
+    });
+    req.on('end', () => {
+      try { resolve(raw ? JSON.parse(raw) : {}); } catch (e) { reject(new Error('JSON 格式错误')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+const SKIP_DIRS = new Set([
+  'appdata', 'node_modules', '.git', 'system volume information', '$recycle.bin',
+  'windows', 'program files', 'program files (x86)', 'programdata', '.cache', 'temp',
+]);
+
+function getDriveRoots() {
+  const roots = [];
+  if (process.platform === 'win32') {
+    for (let c = 65; c <= 90; c++) {
+      const r = String.fromCharCode(c) + ':\\';
+      try { if (fs.statSync(r).isDirectory()) roots.push(r); } catch (_) {}
+    }
+  } else roots.push(path.sep);
+  return roots;
+}
+
+async function deepFindFileAsync(roots, name, size, options = {}) {
+  const { maxDepth = 7, maxDirs = 40000, hintDirs = [] } = options;
+  const seen = new Set();
+  const q = [];
+  const push = (dir, depth, front) => {
+    const abs = path.resolve(dir || '');
+    if (!abs) return;
+    const key = abs.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (front) q.unshift({ dir: abs, depth });
+    else q.push({ dir: abs, depth });
+  };
+  for (const r of roots) push(r, 0, false);
+  const hintSet = new Set(hintDirs.map((s) => String(s || '').toLowerCase()).filter(Boolean));
+  let checked = 0, batch = 0;
+  while (q.length && checked < maxDirs) {
+    const { dir, depth } = q.shift();
+    checked++;
+    try {
+      const full = path.join(dir, name);
+      const st = fs.statSync(full);
+      if (st.isFile() && (!size || st.size === size)) return full;
+    } catch (_) {}
+    if (depth >= maxDepth) continue;
+    try {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!e.isDirectory()) continue;
+        const low = e.name.toLowerCase();
+        if (SKIP_DIRS.has(low)) continue;
+        const p = path.join(dir, e.name);
+        const isHint = hintSet.has(low);
+        push(p, depth + 1, isHint);
+        if (isHint) {
+          try {
+            const f = path.join(p, name);
+            const st = fs.statSync(f);
+            if (st.isFile() && (!size || st.size === size)) return f;
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+    if (++batch % 120 === 0) await new Promise((r) => setImmediate(r));
+  }
+  return null;
+}
+
+// ---------- 探测视频 ----------
+function probeOne(file) {
+  return new Promise((resolve) => {
+    execFile(
+      FFPROBE,
+      ['-v', 'error', '-show_entries',
+        'format=duration,size,format_name:stream=index,codec_type,codec_name,width,height,r_frame_rate,side_data_list,tags',
+        '-of', 'json', file],
+      { maxBuffer: 16 * 1024 * 1024, windowsHide: true },
+      (err, stdout, stderr) => {
+        if (err) {
+          return resolve({ path: file, error: (stderr || err.message).trim().slice(0, 300) });
+        }
+        try {
+          const info = JSON.parse(stdout);
+          const v = (info.streams || []).find((s) => s.codec_type === 'video');
+          const a = (info.streams || []).find((s) => s.codec_type === 'audio');
+          if (!v) return resolve({ path: file, error: '未找到视频流' });
+          let rotation = 0;
+          const sd = v.side_data_list || [];
+          for (const d of sd) {
+            if (d && typeof d.rotation === 'number') rotation = d.rotation;
+          }
+          if (!rotation && v.tags && v.tags.rotate) rotation = Number(v.tags.rotate) || 0;
+          const swapped = Math.abs(((rotation % 360) + 360) % 360 % 180) === 90;
+          const width = swapped ? (v.height || 0) : (v.width || 0);
+          const height = swapped ? (v.width || 0) : (v.height || 0);
+          const fpsNum = (v.r_frame_rate || '0/1').split('/');
+          const fps = fpsNum.length === 2 && Number(fpsNum[1])
+            ? Math.round((Number(fpsNum[0]) / Number(fpsNum[1])) * 100) / 100 : 0;
+          const size = Number(info.format && info.format.size) || fs.statSync(file).size;
+          resolve({
+            path: file,
+            name: path.basename(file),
+            width, height, rotation,
+            fps,
+            duration: Number(info.format && info.format.duration) || 0,
+            size,
+            videoCodec: v.codec_name,
+            hasAudio: !!a,
+            audioCodec: a ? a.codec_name : null,
+            ratio: height ? +(width / height).toFixed(3) : 0,
+          });
+        } catch (e) {
+          resolve({ path: file, error: '解析探测结果失败: ' + e.message });
+        }
+      }
+    );
+  });
+}
+
+// ---------- 尺寸与滤镜 ----------
+function even(n) {
+  return Math.max(2, Math.round(n / 2) * 2);
+}
+
+function parseRatio(str) {
+  const m = String(str || '').trim().match(/^\s*(\d+(?:\.\d+)?)\s*[:：]\s*(\d+(?:\.\d+)?)\s*$/);
+  if (m && Number(m[2]) > 0) return Number(m[1]) / Number(m[2]);
+  const n = Number(str);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function resolveTargetSize(cfg, srcW, srcH) {
+  const r = parseRatio(cfg.ratio === 'custom' ? cfg.customRatio : cfg.ratio) || 16 / 9;
+  let tw, th;
+  switch (cfg.sizeMode) {
+    case 'custom':
+      tw = even(Number(cfg.customW) || 1920);
+      th = even(Number(cfg.customH) || 1080);
+      break;
+    case 'short720':
+    case 'short1080':
+    case 'short2160': {
+      const short = Number(cfg.sizeMode.replace('short', ''));
+      if (r >= 1) { th = short; tw = even(short * r); }
+      else { tw = short; th = even(short / r); }
+      break;
+    }
+    case 'auto':
+    default: {
+      // 保持与源视频接近的总像素量，只改变画幅比例
+      const p = Math.max(srcW, 2) * Math.max(srcH, 2);
+      th = even(Math.sqrt(p / r));
+      tw = even(th * r);
+      // 微调使比例误差最小
+      const th2 = even(tw / r);
+      if (Math.abs(th2 / tw - 1 / r) < Math.abs(th / tw - 1 / r)) th = th2;
+      break;
+    }
+  }
+  return { tw: even(tw), th: even(th), ratio: r };
+}
+
+function buildFilter(cfg, srcW, srcH, tw, th) {
+  const fill = cfg.fill || 'black';
+  const blurLevel = Math.max(0, Math.min(100, Number(cfg.blur ?? 45))) / 100;
+  const dim = Math.max(-0.4, Math.min(0.4, Number(cfg.dim ?? 0)));
+  const fx = Math.max(0, Math.min(1, Number(cfg.focusX ?? 0.5)));
+  const fy = Math.max(0, Math.min(1, Number(cfg.focusY ?? 0.5)));
+
+  if (fill === 'stretch') {
+    return {
+      complex: null,
+      vf: `scale=${tw}:${th}:flags=lanczos,setsar=1,format=yuv420p`,
+      label: '拉伸',
+    };
+  }
+  if (fill === 'crop') {
+    const s = Math.max(tw / srcW, th / srcH);
+    let sw = even(srcW * s);
+    let sh = even(srcH * s);
+    if (sw < tw) sw = tw;
+    if (sh < th) sh = th;
+    const x = Math.min(sw - tw, even((sw - tw) * fx));
+    const y = Math.min(sh - th, even((sh - th) * fy));
+    return {
+      complex: null,
+      vf: `scale=${sw}:${sh}:flags=lanczos,crop=${tw}:${th}:${x}:${y},setsar=1,format=yuv420p`,
+      label: '裁剪铺满',
+    };
+  }
+  if (fill === 'blur') {
+    // 先缩小背景再高斯模糊，速度比全分辨率模糊快一个数量级
+    const sw = even(Math.max(16, Math.round(tw / 10)));
+    const sh = even(Math.max(16, Math.round(th / 10)));
+    const sigma = +(0.6 + blurLevel * 7).toFixed(2);
+    const dimPart = Math.abs(dim) > 0.001 ? `,eq=brightness=${dim}` : '';
+    return {
+      complex: [
+        `[0:v]split=2[bg][fg]`,
+        `[bg]scale=${sw}:${sh}:force_original_aspect_ratio=increase:flags=bilinear,crop=${sw}:${sh},gblur=sigma=${sigma},scale=${tw}:${th}:flags=bicubic${dimPart}[bgblur]`,
+        `[fg]scale=${tw}:${th}:force_original_aspect_ratio=decrease:flags=lanczos[fgscaled]`,
+        `[bgblur][fgscaled]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[v]`,
+      ].join(';'),
+      vf: null,
+      label: '模糊填充',
+    };
+  }
+  // black / color
+  let color = 'black';
+  if (fill === 'color') {
+    const hex = /^#?([0-9a-fA-F]{6})$/.exec(String(cfg.color || '').trim());
+    color = hex ? '0x' + hex[1] : 'black';
+  }
+  return {
+    complex: null,
+    vf: `scale=${tw}:${th}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${tw}:${th}:(ow-iw)/2:(oh-ih)/2:color=${color},setsar=1,format=yuv420p`,
+    label: fill === 'color' ? '纯色填充' : '黑边',
+  };
+}
+
+function buildArgs(cfg, input, output, probe, audioOpts = {}) {
+  const { tw, th } = resolveTargetSize(cfg, probe.width, probe.height);
+  const f = buildFilter(cfg, probe.width, probe.height, tw, th);
+  const enc = cfg.encoder === 'h264_nvenc' ? 'h264_nvenc' : 'libx264';
+  const crf = Math.max(0, Math.min(51, Number(cfg.crf ?? 22)));
+  const lossless = !!cfg.lossless;
+  let encOpts;
+  if (enc === 'h264_nvenc') {
+    encOpts = lossless
+      ? ['-preset', 'p4', '-rc', 'vbr', '-qp', '0', '-b:v', '0']
+      : ['-preset', 'p4', '-rc', 'vbr', '-cq', String(crf), '-b:v', '0'];
+  } else {
+    encOpts = ['-preset', cfg.preset || 'medium', '-crf', String(lossless ? 0 : crf)];
+  }
+  if (!lossless && Number(cfg.maxRate) > 0) {
+    const kbps = Number(cfg.maxRate);
+    encOpts.push('-maxrate', `${kbps}k`, '-bufsize', `${Math.round(kbps * 1.5)}k`);
+  }
+
+  const vocalsFile = audioOpts.vocalsFile || '';
+  const bgmFile = audioOpts.bgmFile || '';
+  const extraInputs = [];
+  let vocalsIdx = 0, bgmIdx = 0;
+  if (vocalsFile) { vocalsIdx = 1 + extraInputs.length; extraInputs.push({ file: vocalsFile, loop: false }); }
+  if (bgmFile) { bgmIdx = 1 + extraInputs.length; extraInputs.push({ file: bgmFile, loop: true }); }
+  const audioChain = !!(vocalsFile || bgmFile);
+
+  const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', input];
+  for (const x of extraInputs) {
+    if (x.loop) args.push('-stream_loop', '-1');
+    args.push('-i', x.file);
+  }
+  if (audioChain) {
+    const parts = [];
+    if (f.complex) parts.push(f.complex);
+    else parts.push(`[0:v]${f.vf}[v]`);
+    const baseA = vocalsIdx ? `[${vocalsIdx}:a]` : '[0:a]';
+    if (bgmIdx) {
+      const vol = Math.max(-40, Math.min(0, Number(cfg.bgmVolume ?? -18)));
+      const dur = Math.max(1, Number(probe.duration) || 60);
+      parts.push(`[${bgmIdx}:a]volume=${vol}dB,atrim=0:${dur.toFixed(2)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.8,afade=t=out:st=${Math.max(0, dur - 1.5).toFixed(2)}:d=1.5[bg]`);
+      if (vocalsIdx || probe.hasAudio) {
+        parts.push(`${baseA}[bg]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]`);
+      } else {
+        parts.push('[bg]anull[a]');
+      }
+    } else if (vocalsIdx) {
+      parts.push(`${baseA}anull[a]`);
+    }
+    args.push('-filter_complex', parts.join(';'), '-map', '[v]', '-map', '[a]');
+  } else if (f.complex) {
+    args.push('-filter_complex', f.complex, '-map', '[v]');
+  } else {
+    args.push('-vf', f.vf, '-map', '0:v:0');
+  }
+  if (!audioChain) args.push('-map', '0:a?');
+  args.push('-map_metadata', '-1', '-map_chapters', '-1');
+  args.push('-c:v', enc, ...encOpts, '-pix_fmt', 'yuv420p');
+  if (audioChain) args.push('-c:a', 'aac', '-b:a', '128k');
+  else if (cfg.audioCopy !== false) args.push('-c:a', 'copy');
+  else args.push('-c:a', 'aac', '-b:a', '128k');
+  args.push('-movflags', '+faststart', '-metadata:s:v:0', 'rotate=0');
+  args.push('-progress', 'pipe:1', '-nostats', output);
+  const labels = [f.label];
+  if (lossless) labels.push('原画质无损');
+  if (vocalsFile) labels.push('纯人声');
+  if (bgmFile) labels.push('BGM');
+  return { args, tw, th, fillLabel: f.label, label: labels.join('_') };
+}
+
+function uniqueOutput(input, tw, th, label, outDir) {
+  const base = path.basename(input, path.extname(input));
+  const isTemp = path.resolve(input).toLowerCase().startsWith(TEMP_ROOT.toLowerCase() + path.sep);
+  let dir = '';
+  if (outDir) {
+    try {
+      fs.mkdirSync(outDir, { recursive: true });
+      dir = outDir;
+    } catch (_) {}
+  }
+  if (!dir && !isTemp) dir = path.dirname(input);
+  if (!dir) {
+    fs.mkdirSync(DEFAULT_OUT_DIR, { recursive: true });
+    dir = DEFAULT_OUT_DIR;
+  }
+  let n = 1;
+  let out;
+  do {
+    const suffix = n === 1 ? '' : `_${n}`;
+    out = path.join(dir, `${base}_${tw}x${th}_${label}${suffix}.mp4`);
+    n++;
+  } while (fs.existsSync(out));
+  return out;
+}
+
+// ---------- 任务队列 ----------
+const jobs = new Map();
+let jobSeq = 0;
+let running = false;
+const queue = [];
+
+function pushJob(job) {
+  jobs.set(job.id, job);
+  queue.push(job);
+  drain();
+}
+
+function drain() {
+  if (running) return;
+  const job = queue.shift();
+  if (!job) return;
+  running = true;
+  runJob(job).finally(() => {
+    running = false;
+    drain();
+  });
+}
+
+function separateVocals(input) {
+  return new Promise((resolve, reject) => {
+    const sepDir = path.join(SEP_ROOT, 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+    fs.mkdirSync(sepDir, { recursive: true });
+    const child = spawn(PYTHON, ['-m', 'demucs', '--two-stems=vocals', '-o', sepDir, input], { windowsHide: true });
+    let stderr = '';
+    child.stderr.on('data', (d) => { stderr += d.toString(); if (stderr.length > 20000) stderr = stderr.slice(-20000); });
+    child.on('error', (e) => reject(new Error('无法启动人声分离: ' + e.message)));
+    child.on('close', (code) => {
+      if (code !== 0) return reject(new Error('人声分离失败: ' + (stderr.trim().slice(-300) || '退出码 ' + code)));
+      const base = path.basename(input, path.extname(input));
+      const hit = ['vocals.wav', 'vocals.flac', 'vocals.mp3']
+        .map((f) => path.join(sepDir, 'htdemucs', base, f))
+        .find((p) => fs.existsSync(p));
+      if (hit) resolve({ vocalsFile: hit, sepDir });
+      else reject(new Error('未找到分离出的人声文件'));
+    });
+  });
+}
+
+function resolveBgm(cfg, name, duration) {
+  const mode = cfg.bgmMode || 'none';
+  if (mode === 'none') return '';
+  const lib = loadBgmLibrary();
+  if (!lib.length) return '';
+  let track = null;
+  if (mode === 'manual') track = lib.find((x) => x.id === cfg.bgmId) || null;
+  else track = matchBgm(cfg, name, duration);
+  return track ? path.join(BGM_DIR, track.file) : '';
+}
+
+function runJob(job) {
+  return new Promise((resolve) => {
+    const item = job.items[job.index];
+    job.status = 'running';
+    job.startedAt = Date.now();
+    item.status = 'running';
+    let info;
+    try { info = fs.statSync(item.path); } catch (e) {
+      item.status = 'error'; item.error = '源文件不存在';
+      job.errors.push(item.path + ': 源文件不存在');
+      finishItem(job, resolve);
+      return;
+    }
+    (async () => {
+      const probe = await probeOne(item.path);
+      if (probe.error) {
+        item.status = 'error'; item.error = probe.error;
+        job.errors.push(item.name + ': ' + probe.error);
+        finishItem(job, resolve);
+        return;
+      }
+      item.probe = { width: probe.width, height: probe.height, duration: probe.duration };
+      const audioOpts = {};
+      if (job.cfg.vocalOnly) {
+        item.stage = 'AI 分离人声…';
+        const sep = await separateVocals(item.path);
+        audioOpts.vocalsFile = sep.vocalsFile;
+        item.sepDir = sep.sepDir;
+      }
+      const bgmFile = resolveBgm(job.cfg, item.name, probe.duration);
+      if (bgmFile) audioOpts.bgmFile = bgmFile;
+      item.stage = '转换中…';
+      const built = buildArgs(job.cfg, item.path, '', probe, audioOpts);
+      const out = uniqueOutput(item.path, built.tw, built.th, built.label, job.cfg.outDir || '');
+      item.output = out;
+      item.target = `${built.tw}x${built.th}`;
+      item.bgm = bgmFile ? path.basename(bgmFile) : '';
+      const finalArgs = buildArgs(job.cfg, item.path, out, probe, audioOpts).args;
+      item.command = `${FFMPEG} ${finalArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
+      job.currentCommand = item.command;
+
+      await new Promise((done) => {
+        const child = spawn(FFMPEG, finalArgs, { windowsHide: true });
+        job.child = child;
+        let stderr = '';
+        child.stderr.on('data', (d) => { stderr += d.toString(); if (stderr.length > 20000) stderr = stderr.slice(-20000); });
+        child.stdout.on('data', (d) => {
+          const text = d.toString();
+          for (const line of text.split(/\r?\n/)) {
+            const mu = /^out_time_us=(\d+)/.exec(line);
+            const mm = /^out_time_ms=(\d+)/.exec(line);
+            if ((mu || mm) && probe.duration > 0) {
+              const micros = mu ? Number(mu[1]) : Number(mm[1]);
+              item.progress = Math.max(0, Math.min(99, Math.round((micros / 1e6 / probe.duration) * 100)));
+            }
+            if (line === 'progress=end') item.progress = 100;
+          }
+        });
+        child.on('error', (e) => {
+          item.status = 'error'; item.error = '无法启动 ffmpeg: ' + e.message;
+          job.errors.push(item.name + ': ' + item.error);
+          done();
+        });
+        child.on('close', (code) => {
+          job.child = null;
+          if (code === 0 && fs.existsSync(out)) {
+            const outStat = fs.statSync(out);
+            item.status = 'done'; item.progress = 100; item.outSize = outStat.size;
+            item.saved = info.size > 0 ? Math.round((1 - outStat.size / info.size) * 1000) / 10 : 0;
+          } else {
+            item.status = 'error';
+            item.error = (stderr.trim() || `ffmpeg 退出码 ${code}`).slice(-400);
+            job.errors.push(item.name + ': ' + item.error);
+          }
+          done();
+        });
+      });
+      item.stage = '';
+      if (item.sepDir) { try { fs.rmSync(item.sepDir, { recursive: true, force: true }); } catch (_) {} delete item.sepDir; }
+      finishItem(job, resolve);
+    })().catch((e) => {
+      item.status = 'error'; item.error = e.message || String(e);
+      job.errors.push(item.name + ': ' + item.error);
+      item.stage = '';
+      if (item.sepDir) { try { fs.rmSync(item.sepDir, { recursive: true, force: true }); } catch (_) {} delete item.sepDir; }
+      finishItem(job, resolve);
+    });
+  });
+}
+
+function finishItem(job, resolve) {
+  job.index++;
+  if (job.index < job.items.length) {
+    drain();
+    resolve();
+  } else {
+    job.status = job.errors.length ? 'done_with_errors' : 'done';
+    job.finishedAt = Date.now();
+    resolve();
+  }
+}
+
+// ---------- HTTP 路由 ----------
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://127.0.0.1');
+  const p = url.pathname;
+  try {
+    if (p === '/api/env' && req.method === 'GET') {
+      let ffmpegOk = false, ffprobeOk = false;
+      await Promise.all([
+        new Promise((r) => execFile(FFMPEG, ['-version'], { windowsHide: true }, (e, out) => {
+          ffmpegOk = !e && /ffmpeg version/.test(out || ''); r();
+        })),
+        new Promise((r) => execFile(FFPROBE, ['-version'], { windowsHide: true }, (e, out) => {
+          ffprobeOk = !e && /ffprobe version/.test(out || ''); r();
+        })),
+      ]);
+      const demucsOk = await checkDemucs();
+      return json(res, {
+        ffmpegOk, ffprobeOk, demucsOk, bgmCount: loadBgmLibrary().length,
+        ffmpeg: FFMPEG, ffprobe: FFPROBE, cwd: ROOT,
+      });
+    }
+
+    if (p.startsWith('/api/bgm/file/') && req.method === 'GET') {
+      const id = decodeURIComponent(p.slice('/api/bgm/file/'.length));
+      const lib = loadBgmLibrary();
+      const track = lib.find((x) => x.id === id);
+      if (!track) return json(res, { error: '曲目不存在' }, 404);
+      const file = path.join(BGM_DIR, track.file);
+      const st = fs.statSync(file);
+      const range = req.headers.range;
+      if (range) {
+        const m = /^bytes=(\d+)-(\d*)/.exec(range);
+        if (m) {
+          const start = Number(m[1]);
+          const end = m[2] ? Math.min(Number(m[2]), st.size - 1) : st.size - 1;
+          res.writeHead(206, {
+            'Content-Type': 'audio/mpeg', 'Accept-Ranges': 'bytes',
+            'Content-Range': `bytes ${start}-${end}/${st.size}`,
+            'Content-Length': end - start + 1,
+          });
+          return fs.createReadStream(file, { start, end }).pipe(res);
+        }
+      }
+      res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': st.size, 'Accept-Ranges': 'bytes' });
+      return fs.createReadStream(file).pipe(res);
+    }
+
+    if (p === '/api/bgm' && req.method === 'GET') {
+      const lib = loadBgmLibrary();
+      const name = url.searchParams.get('name') || '';
+      const duration = Number(url.searchParams.get('duration')) || 0;
+      const auto = duration || name ? matchBgm({ ratio: '16:9' }, name, duration) : null;
+      return json(res, { library: lib, auto });
+    }
+
+    // 导入本地无版权音乐（如从 YouTube 音乐库下载的音频文件）
+    if (p === '/api/bgm/import' && req.method === 'POST') {
+      const body = await readBody(req);
+      const src = String(body.path || '').trim();
+      if (!src || !fs.existsSync(src) || !fs.statSync(src).isFile()) {
+        return json(res, { error: '音频文件不存在' }, 400);
+      }
+      const ext = path.extname(src).toLowerCase();
+      if (!['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac'].includes(ext)) {
+        return json(res, { error: '仅支持 mp3 / wav / m4a / aac / ogg / flac' }, 400);
+      }
+      const lib = loadBgmLibrary();
+      let maxN = 0;
+      for (const x of lib) { const m = /^bgm(\d+)$/.exec(x.id); if (m) maxN = Math.max(maxN, Number(m[1])); }
+      const id = 'bgm' + String(maxN + 1).padStart(2, '0');
+      const file = id + '.mp3';
+      const dest = path.join(BGM_DIR, file);
+      const pr = await probeOne(src);
+      await new Promise((done, fail) => {
+        const ff = spawn(FFMPEG, ['-y', '-hide_banner', '-loglevel', 'error', '-i', src,
+          '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', dest], { windowsHide: true });
+        let err = '';
+        ff.stderr.on('data', (d) => { err += d.toString(); });
+        ff.on('error', fail);
+        ff.on('close', (code) => code === 0 ? done() : fail(new Error(err.slice(-300) || '转码失败')));
+      });
+      const title = path.basename(src, ext);
+      const entry = {
+        id, title, style: 'custom', file, creator: '本地导入',
+        license: 'USER-PROVIDED', licenseUrl: '',
+        source: src, url: '', duration: Math.round(pr.duration || 0),
+        tags: ['本地导入'], size: fs.statSync(dest).size,
+      };
+      lib.push(entry);
+      fs.writeFileSync(path.join(BGM_DIR, 'library.json'), JSON.stringify(lib, null, 2), 'utf8');
+      return json(res, { track: entry, library: lib });
+    }
+
+    if (p === '/api/list-dir' && req.method === 'POST') {
+      const body = await readBody(req);
+      let dir = String(body.dir || '').trim();
+      dir = dir.replace(/%([^%]+)%/g, (_, k) => process.env[k] || '');
+      if (!dir) {
+        const home = process.env.USERPROFILE || process.env.HOME || ROOT;
+        dir = path.join(home, 'Videos');
+        if (!fs.existsSync(dir)) dir = home;
+      }
+      dir = path.resolve(dir);
+      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+        return json(res, { error: '目录不存在: ' + dir }, 400);
+      }
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      const files = [], dirs = [];
+      for (const e of entries) {
+        if (e.name.startsWith('.')) continue;
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) dirs.push({ name: e.name, path: full });
+        else if (VIDEO_EXT.has(path.extname(e.name).toLowerCase())) {
+          try {
+            const st = fs.statSync(full);
+            files.push({ name: e.name, path: full, size: st.size, mtime: st.mtimeMs });
+          } catch (_) {}
+        }
+      }
+      files.sort((a, b) => b.mtime - a.mtime);
+      const parent = path.dirname(dir);
+      return json(res, {
+        dir, parent: parent !== dir ? parent : null,
+        files, dirs: dirs.slice(0, 100),
+      });
+    }
+
+    if (p === '/api/resolve-drag' && req.method === 'POST') {
+      const body = await readBody(req);
+      const name = String(body.name || '').trim();
+      const size = Number(body.size) || 0;
+      if (!name) return json(res, { path: null });
+      const key = name.toLowerCase() + '|' + size;
+      if (body.hintPath) {
+        const hp = path.resolve(String(body.hintPath));
+        try {
+          const st = fs.statSync(hp);
+          if (st.isFile() && path.basename(hp).toLowerCase() === name.toLowerCase() && (!size || st.size === size)) {
+            dragCache.set(key, hp);
+            return json(res, { path: hp });
+          }
+        } catch (_) {}
+      }
+      const cached = dragCache.get(key);
+      if (cached && fs.existsSync(cached)) {
+        try { if (!size || fs.statSync(cached).size === size) return json(res, { path: cached }); } catch (_) {}
+      }
+      const expand = (s) => String(s || '').replace(/%([^%]+)%/g, (_, k) => process.env[k] || '');
+      const roots = [];
+      if (body.dir) roots.push(expand(body.dir));
+      if (Array.isArray(body.extraDirs)) roots.push(...body.extraDirs.map(expand));
+      for (const sub of ['Videos', 'Desktop', 'Downloads', 'Documents']) roots.push(path.join(HOME, sub));
+      roots.push(HOME);
+      // 浏览器拖拽无法直接提供绝对路径，覆盖所有本地磁盘（含 G: 等非系统盘）
+      roots.push(...getDriveRoots());
+      const hintDirs = Array.isArray(body.hintDirs) ? body.hintDirs : [];
+      const hit = await deepFindFileAsync(roots, name, size, { hintDirs });
+      if (hit) dragCache.set(key, hit);
+      return json(res, { path: hit });
+    }
+
+    if (p === '/api/upload' && req.method === 'POST') {
+      const rawName = decodeURIComponent(String(req.headers['x-file-name'] || 'upload.mp4'));
+      const rel = rawName.replace(/\\/g, '/').split('/')
+        .filter((s) => s && s !== '.' && s !== '..')
+        .map((s) => s.replace(/[:*?"<>|]/g, '_')).join('/');
+      if (!rel) return json(res, { error: '无效文件名' }, 400);
+      const batch = String(req.headers['x-batch'] || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '') || String(Date.now());
+      const destDir = path.join(TEMP_ROOT, batch);
+      const dest = path.join(destDir, rel);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      const expected = Number(req.headers['x-file-size']) || 0;
+      let received = 0, aborted = false;
+      const ws = fs.createWriteStream(dest);
+      req.on('data', (c) => { received += c.length; });
+      req.on('aborted', () => { aborted = true; ws.destroy(); try { fs.rmSync(dest, { force: true }); } catch (_) {} });
+      req.pipe(ws);
+      ws.on('finish', () => {
+        if (aborted) return;
+        if (expected && received !== expected) {
+          try { fs.rmSync(dest, { force: true }); } catch (_) {}
+          return json(res, { error: `上传不完整 (${received}/${expected})` }, 400);
+        }
+        json(res, { path: dest, size: received, name: path.basename(dest), temp: true });
+      });
+      ws.on('error', (e) => { try { if (!res.headersSent) json(res, { error: e.message }, 500); } catch (_) {} });
+      return;
+    }
+
+    if (p === '/api/probe' && req.method === 'POST') {
+      const body = await readBody(req);
+      const paths = Array.isArray(body.paths) ? body.paths.slice(0, 200) : [];
+      const result = await Promise.all(paths.map((x) => probeOne(String(x))));
+      return json(res, { items: result });
+    }
+
+    if (p === '/api/preview' && req.method === 'POST') {
+      const body = await readBody(req);
+      const s = body.sample || { width: 1080, height: 1920 };
+      const cfg = body.cfg || {};
+      const audioOpts = {};
+      let bgmTrack = null;
+      if (cfg.bgmMode === 'manual') {
+        bgmTrack = loadBgmLibrary().find((x) => x.id === cfg.bgmId) || null;
+      } else if (cfg.bgmMode === 'auto') {
+        bgmTrack = matchBgm(cfg, s.name || '', Number(s.duration) || 0);
+      }
+      if (bgmTrack) audioOpts.bgmFile = path.join(BGM_DIR, bgmTrack.file);
+      const built = buildArgs(cfg, '<输入文件>', '<输出文件>.mp4', s, audioOpts);
+      const cmd = `${FFMPEG} ${built.args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
+      return json(res, { command: cmd, tw: built.tw, th: built.th, fillLabel: built.fillLabel, bgm: bgmTrack });
+    }
+
+    if (p === '/api/convert' && req.method === 'POST') {
+      const body = await readBody(req);
+      const items = (Array.isArray(body.items) ? body.items : [])
+        .filter((x) => x && typeof x.path === 'string')
+        .map((x) => ({ path: x.path, name: path.basename(x.path), status: 'pending', progress: 0 }));
+      if (!items.length) return json(res, { error: '没有待转换的视频' }, 400);
+      const job = {
+        id: 'job_' + (++jobSeq),
+        sessionId: body.sessionId || '',
+        cfg: body.cfg || {},
+        items, index: 0, status: 'queued', errors: [], createdAt: Date.now(),
+      };
+      pushJob(job);
+      return json(res, { jobId: job.id });
+    }
+
+    if (p === '/api/jobs' && req.method === 'GET') {
+      const sid = url.searchParams.get('sessionId');
+      const list = Array.from(jobs.values()).filter((j) => !sid || j.sessionId === sid);
+      return json(res, { jobs: list.map(publicJob) });
+    }
+
+    if (p === '/api/clear-jobs' && req.method === 'POST') {
+      const body = await readBody(req);
+      for (const j of jobs.values()) {
+        if (!body.sessionId || j.sessionId === body.sessionId) {
+          if (j.child) j.child.kill();
+          jobs.delete(j.id);
+        }
+      }
+      return json(res, { ok: true });
+    }
+
+    if (p === '/api/cancel' && req.method === 'POST') {
+      const body = await readBody(req);
+      const job = jobs.get(body.jobId);
+      if (!job) return json(res, { error: '任务不存在' }, 404);
+      if (job.child) job.child.kill();
+      job.queueRemoved = true;
+      const qi = queue.indexOf(job);
+      if (qi >= 0) queue.splice(qi, 1);
+      for (let i = job.index; i < job.items.length; i++) {
+        if (job.items[i].status === 'pending') job.items[i].status = 'cancelled';
+      }
+      job.status = 'cancelled';
+      return json(res, { ok: true });
+    }
+
+    if (p === '/api/remove-temp' && req.method === 'POST') {
+      const body = await readBody(req);
+      const f = path.resolve(String(body.path || ''));
+      if (f.toLowerCase().startsWith(TEMP_ROOT.toLowerCase() + path.sep)) {
+        try { fs.rmSync(f, { force: true }); } catch (_) {}
+      }
+      return json(res, { ok: true });
+    }
+
+    if (p === '/api/open-folder' && req.method === 'POST') {
+      const body = await readBody(req);
+      const f = String(body.path || '');
+      if (!f || !fs.existsSync(f)) return json(res, { error: '文件不存在' }, 400);
+      const dir = fs.statSync(f).isDirectory() ? f : path.dirname(f);
+      if (process.platform === 'win32') {
+        const explorer = process.env.SystemRoot
+          ? path.join(process.env.SystemRoot, 'explorer.exe') : 'explorer.exe';
+        const child = spawn(explorer, [dir], { detached: true, stdio: 'ignore', windowsHide: false });
+        child.on('error', () => {
+          try {
+            spawn('cmd', ['/c', 'start', '', dir], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+          } catch (_) {}
+        });
+        child.unref();
+      }
+      return json(res, { ok: true });
+    }
+
+    // 静态文件
+    let filePath = path.join(PUBLIC, p === '/' ? 'index.html' : p);
+    filePath = path.resolve(filePath);
+    if (!filePath.startsWith(PUBLIC)) return json(res, { error: 'Forbidden' }, 403);
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+      res.writeHead(404); return res.end('Not found');
+    }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream' });
+    fs.createReadStream(filePath).pipe(res);
+  } catch (e) {
+    json(res, { error: e.message || String(e) }, 500);
+  }
+});
+
+function publicJob(j) {
+  return {
+    id: j.id, status: j.status, createdAt: j.createdAt, finishedAt: j.finishedAt,
+    errors: j.errors, items: j.items.map((it) => ({
+      name: it.name, path: it.path, status: it.status, progress: it.progress,
+      output: it.output, size: it.size, outSize: it.outSize, saved: it.saved,
+      error: it.error, target: it.target, probe: it.probe, command: it.command,
+    })),
+  };
+}
+
+function cleanupTemp() {
+  if (!fs.existsSync(TEMP_ROOT)) return;
+  const now = Date.now();
+  for (const entry of fs.readdirSync(TEMP_ROOT, { withFileTypes: true })) {
+    const full = path.join(TEMP_ROOT, entry.name);
+    if (now - entry.mtimeMs > TEMP_TTL_MS) {
+      try { fs.rmSync(full, { recursive: true, force: true }); } catch (_) {}
+    }
+  }
+}
+
+server.listen(PORT, '127.0.0.1', () => {
+  const url = `http://127.0.0.1:${PORT}`;
+  cleanupTemp();
+  setInterval(cleanupTemp, 5 * 60 * 1000).unref();
+  console.log(`\n视频比例转换工具已启动: ${url}`);
+  console.log(`ffmpeg: ${FFMPEG}`);
+  if (process.platform === 'win32' && !process.env.NO_BROWSER) {
+    spawn('cmd', ['/c', 'start', '', url], { windowsHide: true, detached: true, stdio: 'ignore' })
+      .unref();
+  }
+});

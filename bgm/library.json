@@ -1,0 +1,254 @@
+[
+  {
+    "id": "bgm01",
+    "title": "Dark Ambience - Abandoned Fields",
+    "style": "cinematic",
+    "file": "bgm01.mp3",
+    "creator": "Dredile",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Dredile/sounds/164272",
+    "url": "https://cdn.freesound.org/previews/164/164272_1046667-hq.mp3",
+    "duration": 103,
+    "tags": [
+      "ambience",
+      "ambient",
+      "ancient",
+      "atmosphere",
+      "avery",
+      "cinematic"
+    ],
+    "size": 2338282
+  },
+  {
+    "id": "bgm04",
+    "title": "Slow Cinematic Music.wav",
+    "style": "cinematic",
+    "file": "bgm04.mp3",
+    "creator": "DeVern",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/DeVern/sounds/384202",
+    "url": "https://cdn.freesound.org/previews/384/384202_2866779-hq.mp3",
+    "duration": 53,
+    "tags": [
+      "Cinematic",
+      "Epic",
+      "Film",
+      "Hollywood",
+      "Movie",
+      "Music"
+    ],
+    "size": 1190112
+  },
+  {
+    "id": "bgm05",
+    "title": "Atmosphere Entry.wav",
+    "style": "cinematic",
+    "file": "bgm05.mp3",
+    "creator": "DeVern",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/DeVern/sounds/385078",
+    "url": "https://cdn.freesound.org/previews/385/385078_2866779-hq.mp3",
+    "duration": 83,
+    "tags": [
+      "ambient",
+      "atmosphere",
+      "cinematic",
+      "dark",
+      "drama",
+      "dramatic"
+    ],
+    "size": 1868856
+  },
+  {
+    "id": "bgm07",
+    "title": "Piano Song Loop #1 Run Back To My Arms by KLEBER KGF",
+    "style": "emotional",
+    "file": "bgm07.mp3",
+    "creator": "Kleber_KGF",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Kleber_KGF/sounds/354026",
+    "url": "https://cdn.freesound.org/previews/354/354026_6567189-hq.mp3",
+    "duration": 56,
+    "tags": [
+      "beautiful",
+      "classic",
+      "clean",
+      "improvised",
+      "loop",
+      "loops"
+    ],
+    "size": 1289880
+  },
+  {
+    "id": "bgm08",
+    "title": "A Melancholic Existence",
+    "style": "emotional",
+    "file": "bgm08.mp3",
+    "creator": "Wricken",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Wricken/sounds/323531",
+    "url": "https://cdn.freesound.org/previews/323/323531_2839403-hq.mp3",
+    "duration": 34,
+    "tags": [
+      "emotional",
+      "existence",
+      "guitar",
+      "instrumental",
+      "melancholic",
+      "melancholy"
+    ],
+    "size": 841440
+  },
+  {
+    "id": "bgm09",
+    "title": "Old Piano - Somber Chords.wav",
+    "style": "chill",
+    "file": "bgm09.mp3",
+    "creator": "DeVern",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/DeVern/sounds/427307",
+    "url": "https://cdn.freesound.org/previews/427/427307_2866779-hq.mp3",
+    "duration": 27,
+    "tags": [
+      "acoustic",
+      "chill",
+      "chord",
+      "chords",
+      "detuned",
+      "instrument"
+    ],
+    "size": 618717
+  },
+  {
+    "id": "bgm10",
+    "title": "Lofi Jazz Organ Loop 95 BPM.wav",
+    "style": "chill",
+    "file": "bgm10.mp3",
+    "creator": "holizna",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/holizna/sounds/629154",
+    "url": "https://cdn.freesound.org/previews/629/629154_12574855-hq.mp3",
+    "duration": 40,
+    "tags": [
+      "95",
+      "BPM",
+      "Chill",
+      "Jazz",
+      "Lo-fi",
+      "Lofi"
+    ],
+    "size": 914893
+  },
+  {
+    "id": "bgm11",
+    "title": "Chill Lofi Melody Loop 95 BPM.wav",
+    "style": "chill",
+    "file": "bgm11.mp3",
+    "creator": "holizna",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/holizna/sounds/629147",
+    "url": "https://cdn.freesound.org/previews/629/629147_12574855-hq.mp3",
+    "duration": 40,
+    "tags": [
+      "95",
+      "BPM",
+      "Chill",
+      "Lo-fi",
+      "Lofi",
+      "beat"
+    ],
+    "size": 921958
+  },
+  {
+    "id": "bgm12",
+    "title": "Free Uplifting Music",
+    "style": "upbeat",
+    "file": "bgm12.mp3",
+    "creator": "Seth_Makes_Sounds",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Seth_Makes_Sounds/sounds/670819",
+    "url": "https://cdn.freesound.org/previews/670/670819_13228046-hq.mp3",
+    "duration": 160,
+    "tags": [
+      "background",
+      "background-music",
+      "beat",
+      "drum-loop",
+      "electronic",
+      "garbage"
+    ],
+    "size": 3869729
+  },
+  {
+    "id": "bgm13",
+    "title": "Tropicorp Advertisement",
+    "style": "upbeat",
+    "file": "bgm13.mp3",
+    "creator": "code_box",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/code_box/sounds/561190",
+    "url": "https://cdn.freesound.org/previews/561/561190_10962806-hq.mp3",
+    "duration": 38,
+    "tags": [
+      "ad",
+      "advertisement",
+      "background",
+      "bass",
+      "clap",
+      "corporate"
+    ],
+    "size": 905986
+  },
+  {
+    "id": "bgm14",
+    "title": "Rabbit Bop",
+    "style": "upbeat",
+    "file": "bgm14.mp3",
+    "creator": "code_box",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/code_box/sounds/575759",
+    "url": "https://cdn.freesound.org/previews/575/575759_10962806-hq.mp3",
+    "duration": 38,
+    "tags": [
+      "groovy",
+      "shaker",
+      "rabbit",
+      "marimba",
+      "bop",
+      "hopping"
+    ],
+    "size": 919483
+  },
+  {
+    "id": "bgm15",
+    "title": "bird on a fence song - 120bpm",
+    "style": "upbeat",
+    "file": "bgm15.mp3",
+    "creator": "elaineaeris",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/elaineaeris/sounds/505686",
+    "url": "https://cdn.freesound.org/previews/505/505686_10423620-hq.mp3",
+    "duration": 80,
+    "tags": [
+      "kids",
+      "childrens",
+      "song",
+      "120bpm",
+      "mallet",
+      "original"
+    ],
+    "size": 2001034
+  }
+]
