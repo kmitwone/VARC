@@ -238,7 +238,7 @@ function probePython(exe) {
     let out = '';
     const c = spawn(exe, ['-c',
       'import demucs, torch; print("CUDA=" + ("1" if torch.cuda.is_available() else "0"))'],
-    { windowsHide: true, timeout: 20000 });
+    { windowsHide: true, timeout: 60000 });
     c.stdout.on('data', (d) => { out += d.toString(); });
     c.on('error', () => resolve(null));
     c.on('close', (code) => resolve(code === 0 && /CUDA=[01]/.test(out)
