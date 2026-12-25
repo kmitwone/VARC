@@ -595,7 +595,7 @@ function runJob(job) {
         let lastSepLog = -10;
         const sep = await separateVocals(item.path, (p) => {
           item.sepProgress = p;
-          if (p >= lastSepLog + 10 || p === 99) {
+          if (p !== lastSepLog && (p >= lastSepLog + 10 || p === 99)) {
             lastSepLog = p;
             logLine(`[${job.id}] AI 人声分离（${CUDA_OK ? 'GPU' : 'CPU'}） ${p}%`);
           }
