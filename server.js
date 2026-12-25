@@ -444,16 +444,43 @@ function drain() {
   });
 }
 
-function separateVocals(input) {
+function separateVocals(input, onProgress, onChild) {
   return new Promise((resolve, reject) => {
     const sepDir = path.join(SEP_ROOT, 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
     fs.mkdirSync(sepDir, { recursive: true });
+    const logFile = path.join(sepDir, 'demucs.log');
     const child = spawn(PYTHON, ['-m', 'demucs', '--two-stems=vocals', '-o', sepDir, input], { windowsHide: true });
+    if (onChild) onChild(child);
     let stderr = '';
-    child.stderr.on('data', (d) => { stderr += d.toString(); if (stderr.length > 20000) stderr = stderr.slice(-20000); });
+    let lastPct = 0;
+    const report = (d) => {
+      stderr += d.toString();
+      if (stderr.length > 40000) stderr = stderr.slice(-40000);
+      try { fs.appendFileSync(logFile, d); } catch (_) {}
+      if (!onProgress) return;
+      const chunks = stderr.split(/[\r\n]/);
+      for (let i = chunks.length - 1; i >= 0; i--) {
+        const m = /(\d{1,3})%\s*\|/.exec(chunks[i]) || /(\d{1,3})%/.exec(chunks[i]);
+        if (m) {
+          const pct = Math.max(lastPct, Math.min(99, parseInt(m[1], 10)));
+          lastPct = pct;
+          onProgress(pct);
+          return;
+        }
+      }
+    };
+    child.stderr.on('data', report);
+    child.stdout.on('data', report);
     child.on('error', (e) => reject(new Error('无法启动人声分离: ' + e.message)));
     child.on('close', (code) => {
-      if (code !== 0) return reject(new Error('人声分离失败: ' + (stderr.trim().slice(-300) || '退出码 ' + code)));
+      if (code !== 0) {
+        const lines = stderr.split(/[\r\n]/)
+          .map((s) => s.trim())
+          .filter((s) => s && !/\d{1,3}\s*%\|/.test(s) && !/\d+\.\d+\/\d+\.\d+/.test(s));
+        const clean = lines.slice(-4).join(' | ').slice(0, 320);
+        const hint = clean || (`进程异常退出（退出码 ${code}，常见于内存不足或临时盘空间不足）`);
+        return reject(new Error(`人声分离失败：${hint}（详细日志：${logFile}）`));
+      }
       const base = path.basename(input, path.extname(input));
       const hit = ['vocals.wav', 'vocals.flac', 'vocals.mp3']
         .map((f) => path.join(sepDir, 'htdemucs', base, f))
@@ -500,9 +527,12 @@ function runJob(job) {
       const audioOpts = {};
       if (job.cfg.vocalOnly) {
         item.stage = 'AI 分离人声…';
-        const sep = await separateVocals(item.path);
+        item.sepProgress = 0;
+        const sep = await separateVocals(item.path, (p) => { item.sepProgress = p; }, (c) => { job.sepChild = c; });
+        job.sepChild = null;
         audioOpts.vocalsFile = sep.vocalsFile;
         item.sepDir = sep.sepDir;
+        item.sepProgress = 100;
       }
       const bgmFile = resolveBgm(job.cfg, item.name, probe.duration);
       if (bgmFile) audioOpts.bgmFile = bgmFile;
@@ -817,6 +847,7 @@ const server = http.createServer(async (req, res) => {
       for (const j of jobs.values()) {
         if (!body.sessionId || j.sessionId === body.sessionId) {
           if (j.child) j.child.kill();
+          if (j.sepChild) j.sepChild.kill();
           jobs.delete(j.id);
         }
       }
@@ -828,6 +859,7 @@ const server = http.createServer(async (req, res) => {
       const job = jobs.get(body.jobId);
       if (!job) return json(res, { error: '任务不存在' }, 404);
       if (job.child) job.child.kill();
+      if (job.sepChild) job.sepChild.kill();
       job.queueRemoved = true;
       const qi = queue.indexOf(job);
       if (qi >= 0) queue.splice(qi, 1);
@@ -885,6 +917,7 @@ function publicJob(j) {
     id: j.id, status: j.status, createdAt: j.createdAt, finishedAt: j.finishedAt,
     errors: j.errors, items: j.items.map((it) => ({
       name: it.name, path: it.path, status: it.status, progress: it.progress,
+      stage: it.stage, sepProgress: it.sepProgress,
       output: it.output, size: it.size, outSize: it.outSize, saved: it.saved,
       error: it.error, target: it.target, probe: it.probe, command: it.command,
     })),

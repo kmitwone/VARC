@@ -3,11 +3,13 @@ const VIDEO_EXT = new Set([
   'mp4', 'mov', 'mkv', 'avi', 'webm', 'm4v', 'flv', 'wmv', 'ts', 'mts', 'm2ts', 'mpg', 'mpeg', '3gp', 'ogv',
 ]);
 const BATCH_ID = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-let SESSION_ID = sessionStorage.getItem('vrc_session');
+const urlSid = new URLSearchParams(location.search).get('sid');
+let SESSION_ID = urlSid || localStorage.getItem('vrc_session') || sessionStorage.getItem('vrc_session');
 if (!SESSION_ID) {
   SESSION_ID = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  sessionStorage.setItem('vrc_session', SESSION_ID);
 }
+// 统一迁移到 localStorage，保证刷新/重开浏览器后仍能关联到正在运行的任务
+localStorage.setItem('vrc_session', SESSION_ID);
 
 const state = {
   cfg: {
@@ -392,8 +394,8 @@ async function refreshJobs() {
   try {
     const d = await api('/api/jobs');
     renderJobs(d.jobs);
-    const cur = d.jobs.find((j) => j.id === state.currentJobId);
-    if (cur && ['done', 'done_with_errors', 'cancelled'].includes(cur.status)) {
+    const anyActive = d.jobs.some((j) => j.status === 'running' || j.status === 'queued');
+    if (!anyActive && pollTimer) {
       clearInterval(pollTimer); pollTimer = null;
       const btn = $('startBtn');
       btn.disabled = !state.selected.length; btn.textContent = '开始转换';
@@ -409,11 +411,37 @@ function renderJobs(jobs) {
     return;
   }
   $('jobsHint').textContent = `${jobs.length} 个任务`;
+  const itemPct = (it) => {
+    if (it.status === 'done' || it.status === 'error' || it.status === 'cancelled') return null;
+    if (it.stage && it.stage.includes('分离')) return Math.max(0, Math.min(99, Number(it.sepProgress) || 0));
+    return Math.max(0, Math.min(99, Number(it.progress) || 0));
+  };
+  const jobPct = (j) => {
+    const list = j.items || [];
+    if (!list.length) return 0;
+    const sum = list.reduce((a, it) => {
+      if (it.status === 'done' || it.status === 'error' || it.status === 'cancelled') return a + 100;
+      if (it.stage && it.stage.includes('分离')) return a + (Number(it.sepProgress) || 0) * 0.65;
+      if (it.sepProgress) return a + 65 + (Number(it.progress) || 0) * 0.35;
+      return a + (Number(it.progress) || 0);
+    }, 0);
+    return Math.min(100, Math.round(sum / list.length));
+  };
   box.innerHTML = jobs.slice().reverse().map((j) => {
     const statusText = { queued: '排队中', running: '转换中', done: '已完成', done_with_errors: '完成（有错误）', cancelled: '已取消' }[j.status] || j.status;
     const canCancel = j.status === 'running' || j.status === 'queued';
+    const totalPct = jobPct(j);
     const items = j.items.map((it) => {
-      const badge = { pending: '等待中', queued: '等待中', running: `${it.progress || 0}%`, done: '完成', error: '失败', cancelled: '已取消' }[it.status] || it.status;
+      const pct = itemPct(it);
+      const isSep = it.status === 'running' && it.stage && it.stage.includes('分离');
+      const stageTitle = isSep
+        ? 'AI 人声分离（阶段 1 / 2）'
+        : (it.status === 'running' ? (it.sepProgress ? '画幅转换与编码（阶段 2 / 2）' : '画幅转换与编码')
+          : (['pending', 'queued'].includes(it.status) ? '排队等待中' : ''));
+      const runningLabel = isSep
+        ? `${it.stage} ${pct}%`
+        : `${it.progress || 0}%`;
+      const badge = { pending: '等待中', queued: '等待中', running: runningLabel, done: '完成', error: '失败', cancelled: '已取消' }[it.status] || it.status;
       let sizeLine = '';
       if (it.status === 'done') {
         const saved = it.saved;
@@ -426,10 +454,20 @@ function renderJobs(jobs) {
         detail = `<div class="res-detail" style="color:var(--err)">${esc(it.error)}</div>`;
       } else if (it.status === 'done') {
         detail = `<div class="res-detail">源：<code>${esc(it.path)}</code></div>` +
-          `<div class="res-detail">输出：<code>${esc(it.output)}</code>` +
-          `<a class="open-link" data-open="${esc(it.output)}">打开所在文件夹</a>` +
-          `<a class="open-link" data-copy="${esc(it.output)}">复制路径</a></div>`;
+          `<div class="res-detail">输出：<code>${esc(it.output)}</code></div>` +
+          `<div class="res-actions">` +
+          `<button type="button" class="res-btn primary" data-open="${esc(it.output)}">打开所在文件夹</button>` +
+          `<button type="button" class="res-btn" data-copy="${esc(it.output)}">复制路径</button>` +
+          `</div>`;
       }
+      const progressBox = pct !== null ? `<div class="progress-box ${isSep ? 'sep' : ''}">
+        <div class="progress-head">
+          <span class="progress-stage">${stageTitle}</span>
+          <span class="progress-pct">${pct}<small>%</small></span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+        ${isSep ? '<div class="progress-note">AI 人声分离在 CPU 上较耗时，进度会实时更新；分离完成后自动进入画幅转换。</div>' : ''}
+      </div>` : '';
       return `<div class="result-item">
         <div class="res-top">
           <span class="res-name" title="${esc(it.path)}">${esc(it.name)}</span>
@@ -438,8 +476,7 @@ function renderJobs(jobs) {
           ${it.probe && it.probe.duration ? `<span class="note">视频时长 ${fmtDur(it.probe.duration)}</span>` : ''}
           ${sizeLine}
         </div>
-        ${['running', 'pending', 'queued'].includes(it.status)
-          ? `<div class="progress-track"><div class="progress-fill" style="width:${it.progress || 0}%"></div></div>` : ''}
+        ${progressBox}
         ${detail}
       </div>`;
     }).join('');
@@ -453,6 +490,10 @@ function renderJobs(jobs) {
         <span class="note">${j.items.length} 个视频</span>
         <span class="job-time">总耗时：<b>${fmtElapsed(elapsed)}</b></span>
         ${canCancel ? `<button class="cancel-btn" data-cancel="${esc(j.id)}">取消剩余</button>` : ''}
+      </div>
+      <div class="job-progress" title="任务总进度 ${totalPct}%">
+        <div class="job-progress-fill" style="width:${totalPct}%"></div>
+        <span class="job-progress-text">${totalPct}%</span>
       </div>
       ${items}
     </div>`;
@@ -785,3 +826,9 @@ try { lastDir = localStorage.getItem(DIR_KEY) || ''; } catch (_) {}
 loadDir(lastDir);
 renderSelected();
 updatePreview();
+refreshJobs().then(() => {
+  // 刷新/重开页面后自动恢复正在进行的任务轮询
+  api('/api/jobs').then((d) => {
+    if (d.jobs.some((j) => j.status === 'running' || j.status === 'queued')) startPolling();
+  }).catch(() => {});
+});
