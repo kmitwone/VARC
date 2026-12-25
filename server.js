@@ -17,8 +17,20 @@ const HOME = process.env.USERPROFILE || process.env.HOME || ROOT;
 const DEFAULT_OUT_DIR = process.env.VRC_OUT_DIR || path.join(HOME, 'Videos', '比例转换输出');
 const dragCache = new Map(); // "name|size" -> 真实路径
 const BGM_DIR = path.join(ROOT, 'bgm');
-const PYTHON = 'python';
+let PYTHON = 'python';
+let CUDA_OK = false;
+let NVENC_OK = false;
 const SEP_ROOT = path.join(os.tmpdir(), 'varc-separate');
+const LOG_FILE = path.join(HOME, '.varc', 'varc.log');
+
+function logLine(msg) {
+  const line = `[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${msg}`;
+  console.log(line);
+  try {
+    fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
+    fs.appendFileSync(LOG_FILE, line + '\n');
+  } catch (_) {}
+}
 
 function loadBgmLibrary() {
   try {
@@ -76,6 +88,48 @@ function findBin(name) {
 }
 const FFMPEG = findBin('ffmpeg');
 const FFPROBE = findBin('ffprobe');
+
+function detectNvenc() {
+  return new Promise((resolve) => {
+    const c = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
+      '-i', 'color=c=black:s=64x64:r=1:d=0.1', '-c:v', 'h264_nvenc', '-f', 'null', '-'],
+    { windowsHide: true });
+    c.on('error', () => resolve(false));
+    c.on('close', (code) => resolve(code === 0));
+  });
+}
+function probePython(exe) {
+  return new Promise((resolve) => {
+    let out = '';
+    const c = spawn(exe, ['-c',
+      'import demucs, torch; print("CUDA=" + ("1" if torch.cuda.is_available() else "0"))'],
+    { windowsHide: true, timeout: 20000 });
+    c.stdout.on('data', (d) => { out += d.toString(); });
+    c.on('error', () => resolve(null));
+    c.on('close', (code) => resolve(code === 0 && /CUDA=[01]/.test(out)
+      ? { exe, cuda: /CUDA=1/.test(out) } : null));
+  });
+}
+async function initRuntime() {
+  const candidates = [
+    process.env.VARC_PYTHON,
+    'D:\\Program Files\\Python313\\python.exe',
+    'D:\\Program Files\\Python312\\python.exe',
+    'python',
+  ].filter(Boolean);
+  let fallback = null;
+  for (const exe of candidates) {
+    const r = await probePython(exe);
+    if (!r) continue;
+    if (!fallback) fallback = r;
+    if (r.cuda) { PYTHON = r.exe; CUDA_OK = true; break; }
+  }
+  if (!CUDA_OK && fallback) PYTHON = fallback.exe;
+  NVENC_OK = await detectNvenc();
+  logLine(`运行环境：FFmpeg 编码 ${NVENC_OK ? 'GPU (h264_nvenc)' : 'CPU (libx264)'}；` +
+    `AI 人声分离 ${CUDA_OK ? 'GPU (CUDA)' : 'CPU'}；Python ${PYTHON}`);
+}
+let runtimeReady = Promise.resolve();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -449,7 +503,11 @@ function separateVocals(input, onProgress, onChild) {
     const sepDir = path.join(SEP_ROOT, 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
     fs.mkdirSync(sepDir, { recursive: true });
     const logFile = path.join(sepDir, 'demucs.log');
-    const child = spawn(PYTHON, ['-m', 'demucs', '--two-stems=vocals', '-o', sepDir, input], { windowsHide: true });
+    const sepArgs = ['-m', 'demucs', '--two-stems=vocals', '-o', sepDir];
+    if (CUDA_OK) sepArgs.push('-d', 'cuda');
+    sepArgs.push(input);
+    logLine(`AI 人声分离启动（${CUDA_OK ? 'GPU/CUDA' : 'CPU'}）：${path.basename(input)}`);
+    const child = spawn(PYTHON, sepArgs, { windowsHide: true });
     if (onChild) onChild(child);
     let stderr = '';
     let lastPct = 0;
@@ -476,10 +534,14 @@ function separateVocals(input, onProgress, onChild) {
       if (code !== 0) {
         const lines = stderr.split(/[\r\n]/)
           .map((s) => s.trim())
-          .filter((s) => s && !/\d{1,3}\s*%\|/.test(s) && !/\d+\.\d+\/\d+\.\d+/.test(s));
-        const clean = lines.slice(-4).join(' | ').slice(0, 320);
-        const hint = clean || (`进程异常退出（退出码 ${code}，常见于内存不足或临时盘空间不足）`);
-        return reject(new Error(`人声分离失败：${hint}（详细日志：${logFile}）`));
+          .filter((s) => s && !/\d{1,3}\s*%\|/.test(s) && !/\d+\.\d+\/\d+\.\d+/.test(s))
+          .filter((s) => !/^(Selected model|Separated tracks|Separating track|Will use |Using |Loading |Downloading|htdemucs)/i.test(s));
+        const real = lines.filter((s) => /error|exception|traceback|memory|cuda|failed|killed|abort|permission/i.test(s));
+        const clean = (real.length ? real : lines).slice(-3).join(' | ').slice(0, 320);
+        const hint = clean || (`进程异常退出（退出码 ${code}，常见于任务被取消、内存不足或临时盘空间不足）`);
+        const err = new Error(`人声分离失败：${hint}（详细日志：${logFile}）`);
+        logLine(`AI 人声分离失败：${err.message}`);
+        return reject(err);
       }
       const base = path.basename(input, path.extname(input));
       const hit = ['vocals.wav', 'vocals.flac', 'vocals.mp3']
@@ -508,6 +570,8 @@ function runJob(job) {
     job.status = 'running';
     job.startedAt = Date.now();
     item.status = 'running';
+    logLine(`[${job.id}] 开始处理：${item.name} | 比例 ${job.cfg.ratio || '16:9'} | 编码 ` +
+      `${job.cfg.encoder === 'h264_nvenc' ? 'h264_nvenc(GPU)' : 'libx264(CPU)'} | 去BGM ${job.cfg.vocalOnly ? '是' : '否'}`);
     let info;
     try { info = fs.statSync(item.path); } catch (e) {
       item.status = 'error'; item.error = '源文件不存在';
@@ -528,11 +592,19 @@ function runJob(job) {
       if (job.cfg.vocalOnly) {
         item.stage = 'AI 分离人声…';
         item.sepProgress = 0;
-        const sep = await separateVocals(item.path, (p) => { item.sepProgress = p; }, (c) => { job.sepChild = c; });
+        let lastSepLog = -10;
+        const sep = await separateVocals(item.path, (p) => {
+          item.sepProgress = p;
+          if (p >= lastSepLog + 10 || p === 99) {
+            lastSepLog = p;
+            logLine(`[${job.id}] AI 人声分离（${CUDA_OK ? 'GPU' : 'CPU'}） ${p}%`);
+          }
+        }, (c) => { job.sepChild = c; });
         job.sepChild = null;
         audioOpts.vocalsFile = sep.vocalsFile;
         item.sepDir = sep.sepDir;
         item.sepProgress = 100;
+        logLine(`[${job.id}] AI 人声分离完成，开始画幅转换`);
       }
       const bgmFile = resolveBgm(job.cfg, item.name, probe.duration);
       if (bgmFile) audioOpts.bgmFile = bgmFile;
@@ -545,6 +617,8 @@ function runJob(job) {
       const finalArgs = buildArgs(job.cfg, item.path, out, probe, audioOpts).args;
       item.command = `${FFMPEG} ${finalArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
       job.currentCommand = item.command;
+      logLine(`[${job.id}] FFmpeg 编码（${job.cfg.encoder === 'h264_nvenc' ? 'GPU/NVENC' : 'CPU/libx264'}）：${item.target} -> ${out}`);
+      let lastFfLog = -10;
 
       await new Promise((done) => {
         const child = spawn(FFMPEG, finalArgs, { windowsHide: true });
@@ -559,6 +633,10 @@ function runJob(job) {
             if ((mu || mm) && probe.duration > 0) {
               const micros = mu ? Number(mu[1]) : Number(mm[1]);
               item.progress = Math.max(0, Math.min(99, Math.round((micros / 1e6 / probe.duration) * 100)));
+              if (item.progress >= lastFfLog + 10) {
+                lastFfLog = item.progress;
+                logLine(`[${job.id}] 画幅转换 ${item.progress}%`);
+              }
             }
             if (line === 'progress=end') item.progress = 100;
           }
@@ -574,10 +652,13 @@ function runJob(job) {
             const outStat = fs.statSync(out);
             item.status = 'done'; item.progress = 100; item.outSize = outStat.size;
             item.saved = info.size > 0 ? Math.round((1 - outStat.size / info.size) * 1000) / 10 : 0;
+            logLine(`[${job.id}] 完成：${item.name} -> ${out}（${(outStat.size / 1048576).toFixed(1)} MB，` +
+              `总耗时 ${((Date.now() - job.startedAt) / 1000).toFixed(1)}s）`);
           } else {
             item.status = 'error';
             item.error = (stderr.trim() || `ffmpeg 退出码 ${code}`).slice(-400);
             job.errors.push(item.name + ': ' + item.error);
+            logLine(`[${job.id}] 转换失败：${item.name} - ${item.error}`);
           }
           done();
         });
@@ -586,9 +667,15 @@ function runJob(job) {
       if (item.sepDir) { try { fs.rmSync(item.sepDir, { recursive: true, force: true }); } catch (_) {} delete item.sepDir; }
       finishItem(job, resolve);
     })().catch((e) => {
-      item.status = 'error'; item.error = e.message || String(e);
-      job.errors.push(item.name + ': ' + item.error);
-      item.stage = '';
+      if (job.queueRemoved) {
+        item.status = 'cancelled'; item.error = ''; item.stage = '';
+        logLine(`[${job.id}] 已取消：${item.name}`);
+      } else {
+        item.status = 'error'; item.error = e.message || String(e);
+        job.errors.push(item.name + ': ' + item.error);
+        item.stage = '';
+        logLine(`[${job.id}] 失败：${item.name} - ${item.error}`);
+      }
       if (item.sepDir) { try { fs.rmSync(item.sepDir, { recursive: true, force: true }); } catch (_) {} delete item.sepDir; }
       finishItem(job, resolve);
     });
@@ -597,6 +684,12 @@ function runJob(job) {
 
 function finishItem(job, resolve) {
   job.index++;
+  if (job.queueRemoved) {
+    job.status = 'cancelled';
+    job.finishedAt = Date.now();
+    resolve();
+    return;
+  }
   if (job.index < job.items.length) {
     drain();
     resolve();
@@ -626,6 +719,8 @@ const server = http.createServer(async (req, res) => {
       return json(res, {
         ffmpegOk, ffprobeOk, demucsOk, bgmCount: loadBgmLibrary().length,
         ffmpeg: FFMPEG, ffprobe: FFPROBE, cwd: ROOT,
+        gpuEncode: NVENC_OK, cuda: CUDA_OK,
+        defaultEncoder: NVENC_OK ? 'h264_nvenc' : 'libx264', python: PYTHON,
       });
     }
 
@@ -821,6 +916,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/convert' && req.method === 'POST') {
+      await runtimeReady;
       const body = await readBody(req);
       const items = (Array.isArray(body.items) ? body.items : [])
         .filter((x) => x && typeof x.path === 'string')
@@ -832,6 +928,8 @@ const server = http.createServer(async (req, res) => {
         cfg: body.cfg || {},
         items, index: 0, status: 'queued', errors: [], createdAt: Date.now(),
       };
+      logLine(`[${job.id}] 已加入队列：${items.length} 个视频 | 编码 ` +
+        `${job.cfg.encoder === 'h264_nvenc' ? 'h264_nvenc(GPU)' : 'libx264(CPU)'} | 去BGM ${job.cfg.vocalOnly ? '是' : '否'}`);
       pushJob(job);
       return json(res, { jobId: job.id });
     }
@@ -848,6 +946,7 @@ const server = http.createServer(async (req, res) => {
         if (!body.sessionId || j.sessionId === body.sessionId) {
           if (j.child) j.child.kill();
           if (j.sepChild) j.sepChild.kill();
+          logLine(`[${j.id}] 清空任务记录`);
           jobs.delete(j.id);
         }
       }
@@ -867,6 +966,7 @@ const server = http.createServer(async (req, res) => {
         if (job.items[i].status === 'pending') job.items[i].status = 'cancelled';
       }
       job.status = 'cancelled';
+      logLine(`[${job.id}] 用户取消剩余任务（已终止 ffmpeg / 人声分离进程）`);
       return json(res, { ok: true });
     }
 
@@ -953,10 +1053,14 @@ server.on('error', (e) => {
 server.listen(PORT, '127.0.0.1', () => {
   cleanupTemp();
   setInterval(cleanupTemp, 5 * 60 * 1000).unref();
-  console.log(`\n视频比例转换工具已启动: ${LOCAL_URL}`);
-  console.log(`ffmpeg: ${FFMPEG}`);
-  if (process.platform === 'win32' && !process.env.NO_BROWSER) {
-    spawn('cmd', ['/c', 'start', '', LOCAL_URL], { windowsHide: true, detached: true, stdio: 'ignore' })
-      .unref();
-  }
+  runtimeReady = initRuntime();
+  runtimeReady.then(() => {
+    logLine(`视频比例转换工具已启动: ${LOCAL_URL}`);
+    logLine(`ffmpeg: ${FFMPEG}`);
+    logLine(`日志文件: ${LOG_FILE}`);
+    if (process.platform === 'win32' && !process.env.NO_BROWSER) {
+      spawn('cmd', ['/c', 'start', '', LOCAL_URL], { windowsHide: true, detached: true, stdio: 'ignore' })
+        .unref();
+    }
+  });
 });

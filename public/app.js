@@ -17,7 +17,7 @@ const state = {
     sizeMode: 'auto', customW: 1920, customH: 1080,
     fill: 'black', color: '#1f2937', blur: 45, dim: -0.10,
     focusX: 0.5, focusY: 0.5,
-    encoder: 'libx264', preset: 'medium', crf: 22, maxRate: 0,
+    encoder: 'h264_nvenc', preset: 'medium', crf: 22, maxRate: 0,
     audioCopy: true, outDir: '', lossless: false,
     vocalOnly: false, bgmMode: 'none', bgmId: '', bgmVolume: -18,
   },
@@ -42,7 +42,7 @@ function loadSavedCfg() {
   } catch (_) { return null; }
 }
 function saveCfg(c) {
-  try { localStorage.setItem(CFG_KEY, JSON.stringify(c)); } catch (_) {}
+  try { localStorage.setItem(CFG_KEY, JSON.stringify(Object.assign({}, loadSavedCfg(), c, { __encV: 2 }))); } catch (_) {}
 }
 function applyCfg(c) {
   if (!c) return;
@@ -123,7 +123,19 @@ async function checkEnv() {
     const e = await api('/api/env');
     if (e.ffmpegOk && e.ffprobeOk) {
       badge.className = 'env ok';
-      badge.textContent = `FFmpeg 就绪 · 本地直连 · 曲库 ${e.bgmCount || 0} 首${e.demucsOk ? ' · AI 人声分离可用' : ''}`;
+      badge.textContent = `FFmpeg 就绪 · 本地直连 · 曲库 ${e.bgmCount || 0} 首` +
+        `${e.gpuEncode ? ' · GPU 编码' : ''}` +
+        `${e.cuda ? ' · AI 分离 GPU' : (e.demucsOk ? ' · AI 人声分离可用' : '')}`;
+      const saved = loadSavedCfg();
+      if (e.gpuEncode && (!saved || (saved.__encV !== 2 && saved.encoder === 'libx264'))) {
+        applyCfg(Object.assign({}, state.cfg, saved || {}, { encoder: 'h264_nvenc' }));
+        saveCfg(state.cfg);
+        updatePreview();
+      } else if (!e.gpuEncode && (!saved || saved.encoder === 'h264_nvenc')) {
+        applyCfg(Object.assign({}, state.cfg, saved || {}, { encoder: 'libx264' }));
+        saveCfg(state.cfg);
+        updatePreview();
+      }
     } else {
       badge.className = 'env bad';
       badge.textContent = '未检测到 FFmpeg，请检查安装';
