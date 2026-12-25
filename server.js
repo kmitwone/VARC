@@ -383,7 +383,7 @@ function buildFilter(cfg, srcW, srcH, tw, th) {
 function buildArgs(cfg, input, output, probe, audioOpts = {}) {
   const { tw, th } = resolveTargetSize(cfg, probe.width, probe.height);
   const f = buildFilter(cfg, probe.width, probe.height, tw, th);
-  const enc = cfg.encoder === 'h264_nvenc' ? 'h264_nvenc' : 'libx264';
+  const enc = cfg.encoder === 'h264_nvenc' && NVENC_OK ? 'h264_nvenc' : 'libx264';
   const crf = Math.max(0, Math.min(51, Number(cfg.crf ?? 22)));
   const lossless = !!cfg.lossless;
   let encOpts;
@@ -608,6 +608,7 @@ function runJob(job) {
       }
       const bgmFile = resolveBgm(job.cfg, item.name, probe.duration);
       if (bgmFile) audioOpts.bgmFile = bgmFile;
+      item.encoder = job.cfg.encoder === 'h264_nvenc' && NVENC_OK ? 'GPU/NVENC' : 'CPU/libx264';
       item.stage = '转换中…';
       const built = buildArgs(job.cfg, item.path, '', probe, audioOpts);
       const out = uniqueOutput(item.path, built.tw, built.th, built.label, job.cfg.outDir || '');
@@ -617,7 +618,7 @@ function runJob(job) {
       const finalArgs = buildArgs(job.cfg, item.path, out, probe, audioOpts).args;
       item.command = `${FFMPEG} ${finalArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
       job.currentCommand = item.command;
-      logLine(`[${job.id}] FFmpeg 编码（${job.cfg.encoder === 'h264_nvenc' ? 'GPU/NVENC' : 'CPU/libx264'}）：${item.target} -> ${out}`);
+      logLine(`[${job.id}] FFmpeg 编码（${item.encoder}）：${item.target} -> ${out}`);
       let lastFfLog = -10;
 
       await new Promise((done) => {
@@ -1017,7 +1018,7 @@ function publicJob(j) {
     id: j.id, status: j.status, createdAt: j.createdAt, finishedAt: j.finishedAt,
     errors: j.errors, items: j.items.map((it) => ({
       name: it.name, path: it.path, status: it.status, progress: it.progress,
-      stage: it.stage, sepProgress: it.sepProgress,
+      stage: it.stage, sepProgress: it.sepProgress, encoder: it.encoder,
       output: it.output, size: it.size, outSize: it.outSize, saved: it.saved,
       error: it.error, target: it.target, probe: it.probe, command: it.command,
     })),

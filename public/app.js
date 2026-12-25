@@ -42,7 +42,7 @@ function loadSavedCfg() {
   } catch (_) { return null; }
 }
 function saveCfg(c) {
-  try { localStorage.setItem(CFG_KEY, JSON.stringify(Object.assign({}, loadSavedCfg(), c, { __encV: 2 }))); } catch (_) {}
+  try { localStorage.setItem(CFG_KEY, JSON.stringify(Object.assign({}, loadSavedCfg(), c))); } catch (_) {}
 }
 function applyCfg(c) {
   if (!c) return;
@@ -127,10 +127,12 @@ async function checkEnv() {
         `${e.gpuEncode ? ' · GPU 编码' : ''}` +
         `${e.cuda ? ' · AI 分离 GPU' : (e.demucsOk ? ' · AI 人声分离可用' : '')}`;
       const saved = loadSavedCfg();
-      if (e.gpuEncode && (!saved || (saved.__encV !== 2 && saved.encoder === 'libx264'))) {
+      const gpuMigrated = localStorage.getItem('vrc_gpu_migrated') === '1';
+      if (e.gpuEncode && !gpuMigrated) {
         applyCfg(Object.assign({}, state.cfg, saved || {}, { encoder: 'h264_nvenc' }));
         saveCfg(state.cfg);
         updatePreview();
+        localStorage.setItem('vrc_gpu_migrated', '1');
       } else if (!e.gpuEncode && (!saved || saved.encoder === 'h264_nvenc')) {
         applyCfg(Object.assign({}, state.cfg, saved || {}, { encoder: 'libx264' }));
         saveCfg(state.cfg);
@@ -446,10 +448,12 @@ function renderJobs(jobs) {
     const items = j.items.map((it) => {
       const pct = itemPct(it);
       const isSep = it.status === 'running' && it.stage && it.stage.includes('分离');
+      const encTag = it.encoder ? ` · ${it.encoder}` : '';
       const stageTitle = isSep
         ? 'AI 人声分离（阶段 1 / 2）'
-        : (it.status === 'running' ? (it.sepProgress ? '画幅转换与编码（阶段 2 / 2）' : '画幅转换与编码')
-          : (['pending', 'queued'].includes(it.status) ? '排队等待中' : ''));
+        : (it.status === 'running' ? `画幅转换与编码（阶段 2 / 2${encTag}）`
+          : (it.status === 'done' ? `画幅转换与编码${encTag}`
+            : (['pending', 'queued'].includes(it.status) ? '排队等待中' : '')));
       const runningLabel = isSep
         ? `${it.stage} ${pct}%`
         : `${it.progress || 0}%`;
