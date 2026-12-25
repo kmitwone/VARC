@@ -3,6 +3,8 @@
 _bgm_tmp/
 _test_tmp/
 node_modules/
+build/
+release/
 *.log
 *.tmp
 .DS_Store

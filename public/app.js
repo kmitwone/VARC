@@ -304,6 +304,13 @@ function setActive(container, attr, val) {
 function updatePreview() {
   const c = readCfg();
   saveCfg(c);
+  const ratioLabel = c.ratio === 'custom' ? (c.customRatio || '16:9') : c.ratio;
+  const logo = $('logoRatio');
+  logo.textContent = ratioLabel;
+  const ratioNum = parseRatio(ratioLabel) || 16 / 9;
+  logo.classList.toggle('portrait', ratioNum < 0.95);
+  logo.classList.toggle('square', ratioNum >= 0.95 && ratioNum <= 1.05);
+  logo.classList.toggle('wide', ratioNum > 2.05);
   $('customRatioRow').classList.toggle('hidden', c.ratio !== 'custom');
   $('customSizeRow').classList.toggle('hidden', c.sizeMode !== 'custom');
   $('optColor').classList.toggle('hidden', c.fill !== 'color');

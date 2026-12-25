@@ -8,7 +8,7 @@ const os = require('os');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
 
-const ROOT = __dirname;
+const ROOT = process.env.VARC_ROOT || __dirname;
 const PUBLIC = path.join(ROOT, 'public');
 const PORT = Number(process.env.PORT) || 9527;
 const TEMP_ROOT = path.join(os.tmpdir(), 'video-ratio-converter');
@@ -57,11 +57,18 @@ function matchBgm(cfg, name, duration) {
 
 // ---------- 查找 ffmpeg / ffprobe ----------
 function findBin(name) {
+  const exe = name + (process.platform === 'win32' ? '.exe' : '');
   const candidates = [
-    path.join('D:\\Program Files\\ffmpeg-8.0-essentials_build\\bin', name + '.exe'),
-    path.join('C:\\Program Files\\ffmpeg\\bin', name + '.exe'),
-    path.join('C:\\ffmpeg\\bin', name + '.exe'),
-  ];
+    process.env[name.toUpperCase() + '_PATH'],
+    path.join(ROOT, 'bin', exe),
+    path.join(path.dirname(process.execPath), 'bin', exe),
+    path.join('D:\\Program Files\\ffmpeg-8.0-essentials_build\\bin', exe),
+    path.join('C:\\Program Files\\ffmpeg\\bin', exe),
+    path.join('C:\\ffmpeg\\bin', exe),
+    '/opt/homebrew/bin/' + name,
+    '/usr/local/bin/' + name,
+    '/usr/bin/' + name,
+  ].filter(Boolean);
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
   }
