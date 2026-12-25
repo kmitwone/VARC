@@ -13,14 +13,17 @@ localStorage.setItem('vrc_session', SESSION_ID);
 
 const state = {
   cfg: {
+    channel: 'general', channelFormatSync: true,
     ratio: '16:9', customRatio: '2.35:1',
-    sizeMode: 'auto', customW: 1920, customH: 1080,
+    sizeMode: 'source', customW: 1920, customH: 1080,
     fill: 'black', color: '#1f2937', blur: 45, dim: -0.10,
     focusX: 0.5, focusY: 0.5,
     encoder: 'h264_nvenc', preset: 'medium', crf: 22, maxRate: 0,
     audioCopy: true, outDir: '', lossless: false,
-    vocalOnly: false, bgmMode: 'none', bgmId: '', bgmVolume: -18,
+    vocalOnly: false, bgmMode: 'none', bgmId: '', bgmVolume: -10,
+    bgmBeatSync: true,
   },
+  channels: {},
   selected: [],
   checkedPaths: new Set(),
   visitedDirs: new Set(),
@@ -53,6 +56,8 @@ function applyCfg(c) {
   setActive('sizeSeg', 'data-size', state.cfg.sizeMode);
   setActive('fillGrid', 'data-fill', state.cfg.fill);
   setActive('bgmModeSeg', 'data-bgm', state.cfg.bgmMode);
+  put('channelSelect', state.cfg.channel || 'general');
+  check('channelFormatSync', state.cfg.channelFormatSync !== false);
   put('customRatio', state.cfg.customRatio);
   put('customW', state.cfg.customW);
   put('customH', state.cfg.customH);
@@ -68,7 +73,8 @@ function applyCfg(c) {
   put('maxRate', state.cfg.maxRate);
   put('audioMode', state.cfg.audioCopy === false ? 'aac' : 'copy');
   put('outDir', state.cfg.outDir);
-  put('bgmVolume', state.cfg.bgmVolume ?? -18);
+  put('bgmVolume', state.cfg.bgmVolume ?? -10);
+  check('bgmBeatSync', state.cfg.bgmBeatSync !== false);
   check('vocalOnly', state.cfg.vocalOnly);
   check('lossless', state.cfg.lossless);
 }
@@ -121,12 +127,20 @@ async function checkEnv() {
   const badge = $('envBadge');
   try {
     const e = await api('/api/env');
+    if (e.channels) state.channels = e.channels;
     if (e.ffmpegOk && e.ffprobeOk) {
       badge.className = 'env ok';
       badge.textContent = `FFmpeg 就绪 · 本地直连 · 曲库 ${e.bgmCount || 0} 首` +
         `${e.gpuEncode ? ' · GPU 编码' : ''}` +
         `${e.cuda ? ' · AI 分离 GPU' : (e.demucsOk ? ' · AI 人声分离可用' : '')}`;
       const saved = loadSavedCfg();
+      const volMigrated = localStorage.getItem('vrc_bgmvol_migrated') === '1';
+      if (!volMigrated && saved && saved.bgmVolume !== undefined && saved.bgmVolume <= -18) {
+        applyCfg(Object.assign({}, state.cfg, saved, { bgmVolume: -10 }));
+        saveCfg(state.cfg);
+        updatePreview();
+        localStorage.setItem('vrc_bgmvol_migrated', '1');
+      }
       const gpuMigrated = localStorage.getItem('vrc_gpu_migrated') === '1';
       if (e.gpuEncode && !gpuMigrated) {
         applyCfg(Object.assign({}, state.cfg, saved || {}, { encoder: 'h264_nvenc' }));
@@ -156,7 +170,7 @@ async function loadBgm(selectId) {
     const sel = $('bgmSelect');
     const prev = selectId || sel.value || state.cfg.bgmId;
     sel.innerHTML = state.bgmLibrary.length
-      ? state.bgmLibrary.map((x) => `<option value="${esc(x.id)}">[${esc(styleName(x.style))}] ${esc(x.title)} · ${esc(x.license)}</option>`).join('')
+      ? state.bgmLibrary.map((x) => `<option value="${esc(x.id)}">[${esc(styleName(x.style))}${x.bpm ? ' ' + x.bpm + 'BPM' : ''}] ${esc(x.title)} · ${esc(x.license)}</option>`).join('')
       : '<option value="">曲库为空，请导入本地音乐</option>';
     if (prev && state.bgmLibrary.some((x) => x.id === prev)) sel.value = prev;
     else if (state.bgmLibrary.length) sel.value = state.bgmLibrary[0].id;
@@ -177,11 +191,19 @@ async function updateAutoBgm() {
   const first = state.selected.find((x) => x.width && x.height) || state.selected[0];
   if (!first) { $('bgmAutoHint').textContent = '选择视频后显示匹配曲目'; state.bgmAuto = null; return; }
   try {
-    const q = `/api/bgm?name=${encodeURIComponent(first.name || '')}&duration=${encodeURIComponent(first.duration || 0)}`;
+    const c = readCfg();
+    const q = `/api/bgm?name=${encodeURIComponent(first.name || '')}` +
+      `&duration=${encodeURIComponent(first.duration || 0)}` +
+      `&channel=${encodeURIComponent(c.channel || 'general')}` +
+      `&beatSync=${c.bgmBeatSync ? '1' : '0'}`;
     const r = await fetch(q).then((x) => x.json());
     state.bgmAuto = r.auto || null;
-    $('bgmAutoHint').textContent = state.bgmAuto
-      ? `推荐：[${styleName(state.bgmAuto.style)}] ${state.bgmAuto.title}（${state.bgmAuto.license}）`
+    const ch = r.channel || {};
+    const t = state.bgmAuto;
+    $('bgmAutoHint').innerHTML = t
+      ? `推荐：[${esc(styleName(t.style))}${t.bpm ? ' · ' + t.bpm + ' BPM' : ''}] ${esc(t.title)}（${esc(t.license)}）` +
+        `<br><span class="note">渠道：${esc(ch.name || '通用')}${ch.hint ? ' · ' + esc(ch.hint) : ''}` +
+        `${c.bgmBeatSync ? ' · 自动卡点对齐镜头切换' : ''}</span>`
       : '暂无匹配曲目';
   } catch (_) { $('bgmAutoHint').textContent = '匹配失败'; }
 }
@@ -301,6 +323,9 @@ function readCfg() {
   c.bgmMode = state.cfg.bgmMode;
   c.bgmId = $('bgmSelect').value;
   c.bgmVolume = Number($('bgmVolume').value);
+  c.channel = $('channelSelect').value;
+  c.channelFormatSync = $('channelFormatSync').checked;
+  c.bgmBeatSync = $('bgmBeatSync').checked;
   return c;
 }
 
@@ -343,19 +368,24 @@ function updatePreview() {
   $('bgmOpts').classList.toggle('hidden', c.bgmMode === 'none');
   $('bgmAutoBox').classList.toggle('hidden', c.bgmMode !== 'auto');
   $('bgmManualBox').classList.toggle('hidden', c.bgmMode !== 'manual');
+  $('bgmBeatRow').classList.toggle('hidden', c.bgmMode === 'none');
   $('bgmVolVal').textContent = `${c.bgmVolume} dB`;
+  const chInfo = state.channels[c.channel] || {};
+  $('channelHint').textContent = chInfo.hint || '按视频内容与时长自动匹配';
   if (c.bgmMode !== 'none') updateAutoBgm();
 
   const first = state.selected.find((x) => x.width && x.height);
   if (first) {
     const ratio = parseRatio(c.ratio === 'custom' ? c.customRatio : c.ratio) || 16 / 9;
     let tw, th;
+    const shortOf = (short) => {
+      if (ratio >= 1) { th = even(short); tw = even(short * ratio); }
+      else { tw = even(short); th = even(short / ratio); }
+    };
     if (c.sizeMode === 'custom') { tw = even(c.customW); th = even(c.customH); }
-    else if (c.sizeMode.startsWith('short')) {
-      const short = Number(c.sizeMode.replace('short', ''));
-      if (ratio >= 1) { th = short; tw = even(short * ratio); }
-      else { tw = short; th = even(short / ratio); }
-    } else {
+    else if (c.sizeMode === 'source') shortOf(Math.min(first.width, first.height));
+    else if (/^short\d+$/.test(c.sizeMode)) shortOf(Number(c.sizeMode.slice(5)));
+    else {
       const p = first.width * first.height;
       th = even(Math.sqrt(p / ratio)); tw = even(th * ratio);
       const th2 = even(tw / ratio);
@@ -426,7 +456,8 @@ function renderJobs(jobs) {
   }
   $('jobsHint').textContent = `${jobs.length} 个任务`;
   const itemPct = (it) => {
-    if (it.status === 'done' || it.status === 'error' || it.status === 'cancelled') return null;
+    if (it.status === 'done') return 100;
+    if (it.status === 'error' || it.status === 'cancelled') return null;
     if (it.stage && it.stage.includes('分离')) return Math.max(0, Math.min(99, Number(it.sepProgress) || 0));
     return Math.max(0, Math.min(99, Number(it.progress) || 0));
   };
@@ -452,7 +483,7 @@ function renderJobs(jobs) {
       const stageTitle = isSep
         ? 'AI 人声分离（阶段 1 / 2）'
         : (it.status === 'running' ? `画幅转换与编码（阶段 2 / 2${encTag}）`
-          : (it.status === 'done' ? `画幅转换与编码${encTag}`
+          : (it.status === 'done' ? `已完成${encTag}`
             : (['pending', 'queued'].includes(it.status) ? '排队等待中' : '')));
       const runningLabel = isSep
         ? `${it.stage} ${pct}%`
@@ -471,29 +502,38 @@ function renderJobs(jobs) {
       } else if (it.status === 'done') {
         detail = `<div class="res-detail">源：<code>${esc(it.path)}</code></div>` +
           `<div class="res-detail">输出：<code>${esc(it.output)}</code></div>` +
+          (it.bgm ? `<div class="res-detail">BGM：${esc(it.bgm)}${it.beatSync ? ` · 卡点对齐 ${it.beatSync.srcBpm}→${it.beatSync.bpm} BPM（${it.beatSync.cuts} 个切点）` : ''}</div>` : '') +
           `<div class="res-actions">` +
           `<button type="button" class="res-btn primary" data-open="${esc(it.output)}">打开所在文件夹</button>` +
           `<button type="button" class="res-btn" data-copy="${esc(it.output)}">复制路径</button>` +
           `</div>`;
       }
-      const progressBox = pct !== null ? `<div class="progress-box ${isSep ? 'sep' : ''}">
+      const isDone = it.status === 'done';
+      const thumbUrl = isDone && it.output ? `/api/thumbnail?path=${encodeURIComponent(it.output)}` : '';
+      const coverHtml = thumbUrl
+        ? `<a class="res-cover" href="${thumbUrl}" target="_blank" title="点击查看视频封面"><img src="${thumbUrl}" alt="视频封面" loading="lazy" onerror="this.parentElement.classList.add('no-cover')"></a>`
+        : '';
+      const progressBox = pct !== null ? `<div class="progress-box ${isSep ? 'sep' : ''} ${isDone ? 'finished' : ''}">
         <div class="progress-head">
           <span class="progress-stage">${stageTitle}</span>
           <span class="progress-pct">${pct}<small>%</small></span>
         </div>
         <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-        ${isSep ? '<div class="progress-note">AI 人声分离在 CPU 上较耗时，进度会实时更新；分离完成后自动进入画幅转换。</div>' : ''}
+        ${isSep ? '<div class="progress-note">AI 人声分离在 GPU 或 CPU 上运行，进度会实时更新；分离完成后自动进入画幅转换。</div>' : ''}
       </div>` : '';
-      return `<div class="result-item">
-        <div class="res-top">
-          <span class="res-name" title="${esc(it.path)}">${esc(it.name)}</span>
-          <span class="res-badge ${it.status}">${badge}</span>
-          ${it.target ? `<span class="note">${it.target}</span>` : ''}
-          ${it.probe && it.probe.duration ? `<span class="note">视频时长 ${fmtDur(it.probe.duration)}</span>` : ''}
-          ${sizeLine}
+      return `<div class="result-item ${coverHtml ? 'has-cover' : ''}">
+        ${coverHtml}
+        <div class="res-content">
+          <div class="res-top">
+            <span class="res-name" title="${esc(it.path)}">${esc(it.name)}</span>
+            <span class="res-badge ${it.status}">${badge}</span>
+            ${it.target ? `<span class="note">${it.target}</span>` : ''}
+            ${it.probe && it.probe.duration ? `<span class="note">视频时长 ${fmtDur(it.probe.duration)}</span>` : ''}
+            ${sizeLine}
+          </div>
+          ${progressBox}
+          ${detail}
         </div>
-        ${progressBox}
-        ${detail}
       </div>`;
     }).join('');
     const elapsed = j.createdAt
@@ -507,7 +547,7 @@ function renderJobs(jobs) {
         <span class="job-time">总耗时：<b>${fmtElapsed(elapsed)}</b></span>
         ${canCancel ? `<button class="cancel-btn" data-cancel="${esc(j.id)}">取消剩余</button>` : ''}
       </div>
-      <div class="job-progress" title="任务总进度 ${totalPct}%">
+      <div class="job-progress ${['done', 'done_with_errors', 'cancelled'].includes(j.status) ? 'finished' : ''}" title="任务总进度 ${totalPct}%">
         <div class="job-progress-fill" style="width:${totalPct}%"></div>
         <span class="job-progress-text">${totalPct}%</span>
       </div>
@@ -775,8 +815,20 @@ function bindEvents() {
   document.querySelectorAll('.color-row .chip').forEach((b) => {
     b.onclick = () => { $('fillColor').value = b.dataset.color; $('fillColorHex').value = b.dataset.color; updatePreview(); };
   });
-  ['blurRange', 'dimRange', 'fxRange', 'fyRange', 'crfRange', 'customRatio', 'customW', 'customH', 'encoder', 'preset', 'maxRate', 'audioMode', 'outDir', 'bgmVolume', 'vocalOnly', 'lossless']
+  ['blurRange', 'dimRange', 'fxRange', 'fyRange', 'crfRange', 'customRatio', 'customW', 'customH', 'encoder', 'preset', 'maxRate', 'audioMode', 'outDir', 'bgmVolume', 'vocalOnly', 'lossless', 'channelFormatSync', 'bgmBeatSync']
     .forEach((id) => { $(id).addEventListener('input', updatePreview); $(id).addEventListener('change', updatePreview); });
+  $('channelSelect').addEventListener('change', () => {
+    const ch = state.channels[$('channelSelect').value];
+    if (ch && $('channelFormatSync').checked) {
+      if (ch.ratio) { state.cfg.ratio = ch.ratio; setActive('ratioGrid', 'data-ratio', ch.ratio); }
+      if (ch.sizeMode) { state.cfg.sizeMode = ch.sizeMode; setActive('sizeSeg', 'data-size', ch.sizeMode); }
+      if (ch.volume !== undefined && state.cfg.bgmMode !== 'none') {
+        state.cfg.bgmVolume = ch.volume;
+        $('bgmVolume').value = ch.volume;
+      }
+    }
+    updatePreview();
+  });
   $('bgmModeSeg').addEventListener('click', (e) => {
     const b = e.target.closest('.seg-btn'); if (!b) return;
     state.cfg.bgmMode = b.dataset.bgm;

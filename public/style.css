@@ -142,6 +142,9 @@ textarea { resize: vertical; }
   padding: 6px 10px; font-size: 12px; cursor: pointer; color: #374151;
 }
 .seg-btn.active { border-color: var(--accent); background: var(--accent-soft); color: #1d4ed8; font-weight: 600; }
+.clarity-seg .seg-btn { min-width: 76px; text-align: center; }
+#channelHint { margin-top: 6px; }
+.bgm-auto-line .note { display: inline-block; margin-top: 3px; }
 
 .fill-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 7px; }
 .fill-btn svg { width: 100%; height: 32px; border-radius: 5px; display: block; margin-bottom: 5px; }
@@ -258,6 +261,24 @@ textarea { resize: vertical; }
   to { background-position: 28px 0, 0 0; }
 }
 .progress-note { margin-top: 7px; font-size: 11px; color: var(--muted); }
+.progress-box.finished {
+  background: #f8fafc; border-color: #e5e7eb;
+}
+.progress-box.finished .progress-pct { color: #9ca3af; font-size: 22px; }
+.progress-box.finished .progress-track { background: #edf0f4; box-shadow: none; }
+.progress-box.finished .progress-fill,
+.job-progress.finished .job-progress-fill {
+  background: #9ca3af; animation: none; box-shadow: none;
+}
+.job-progress.finished .job-progress-text { color: #6b7280; }
+.result-item.has-cover { display: flex; align-items: flex-start; gap: 14px; }
+.res-cover {
+  flex: 0 0 128px; width: 128px; height: 72px; border-radius: 8px; overflow: hidden;
+  border: 1px solid var(--line); background: #eef2f7; display: block;
+}
+.res-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.res-cover.no-cover { display: none; }
+.res-content { flex: 1; min-width: 0; }
 .res-detail { margin-top: 6px; font-size: 11px; color: var(--muted); word-break: break-all; }
 .res-detail code { background: #f3f4f6; padding: 1px 4px; border-radius: 4px; }
 .res-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }

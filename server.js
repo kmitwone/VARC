@@ -3,6 +3,7 @@
  * 仅依赖 Node.js 内置模块 + 本机 ffmpeg / ffprobe，无第三方包、无上传、无云端。
  */
 const http = require('http');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -21,6 +22,7 @@ let PYTHON = 'python';
 let CUDA_OK = false;
 let NVENC_OK = false;
 const SEP_ROOT = path.join(os.tmpdir(), 'varc-separate');
+const THUMB_DIR = path.join(os.tmpdir(), 'varc-thumbs');
 const LOG_FILE = path.join(HOME, '.varc', 'varc.log');
 
 function logLine(msg) {
@@ -31,6 +33,43 @@ function logLine(msg) {
     fs.appendFileSync(LOG_FILE, line + '\n');
   } catch (_) {}
 }
+
+const CHANNELS = {
+  general: {
+    name: '通用 / 不指定', ratio: '', sizeMode: '', styles: [], bpm: [70, 180], volume: -10, beatSync: false,
+    hint: '按视频内容与时长自动匹配',
+  },
+  youtube: {
+    name: 'YouTube 长视频', ratio: '16:9', sizeMode: 'short1080',
+    styles: ['cinematic', 'emotional', 'upbeat'], bpm: [75, 135], volume: -12, beatSync: false,
+    hint: '叙事感 / 电影感配乐，音量克制不压人声',
+  },
+  shorts: {
+    name: 'YouTube Shorts', ratio: '9:16', sizeMode: 'short1080',
+    styles: ['upbeat'], bpm: [110, 155], volume: -10, beatSync: true,
+    hint: '强节奏卡点，匹配镜头切换',
+  },
+  tiktok: {
+    name: 'TikTok / 抖音', ratio: '9:16', sizeMode: 'short1080',
+    styles: ['upbeat'], bpm: [110, 160], volume: -9, beatSync: true,
+    hint: '高能量卡点节拍，对齐镜头切点',
+  },
+  reels: {
+    name: 'Instagram Reels', ratio: '9:16', sizeMode: 'short1080',
+    styles: ['upbeat'], bpm: [105, 150], volume: -10, beatSync: true,
+    hint: '轻快卡点节拍，适合竖屏快切',
+  },
+  xhs: {
+    name: '小红书', ratio: '4:5', sizeMode: 'short1080',
+    styles: ['chill', 'emotional', 'upbeat'], bpm: [85, 130], volume: -11, beatSync: true,
+    hint: '舒缓 / 治愈系轻节奏，贴合生活分享',
+  },
+  bilibili: {
+    name: '哔哩哔哩 B站', ratio: '16:9', sizeMode: 'short1080',
+    styles: ['upbeat', 'cinematic'], bpm: [95, 145], volume: -11, beatSync: true,
+    hint: '明快有节奏感，兼顾长视频观感',
+  },
+};
 
 function loadBgmLibrary() {
   try {
@@ -44,9 +83,18 @@ function checkDemucs() {
       (e, out) => resolve(!e && out.includes('ok')));
   });
 }
+
+function hashStr(s) {
+  let h = 0;
+  for (const ch of String(s || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return h;
+}
+
 function matchBgm(cfg, name, duration) {
   const lib = loadBgmLibrary();
   if (!lib.length) return null;
+  const ch = CHANNELS[cfg.channel] || CHANNELS.general;
+  const beatSync = cfg.bgmBeatSync === undefined ? ch.beatSync : !!cfg.bgmBeatSync;
   const n = String(name || '').toLowerCase();
   let style = '';
   if (/beast|love|romance|story|情感|爱情|故事|husband|heart|melancholic|sad|感人的?|虐/.test(n)) style = 'emotional';
@@ -58,13 +106,100 @@ function matchBgm(cfg, name, duration) {
     else if (duration > 60) style = 'emotional';
     else style = 'upbeat';
   }
-  const pool = lib.filter((x) => x.style === style);
+  const prefer = ch.styles.length ? ch.styles : [style];
+  const pool = lib.filter((x) => prefer.includes(x.style));
   const candidates = pool.length ? pool : lib;
-  let h = 0;
-  for (const ch of n) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  // 优先时长接近视频的曲目，再用文件名哈希做确定性选择
-  const sorted = candidates.slice().sort((a, b) => Math.abs((a.duration || 60) - duration) - Math.abs((b.duration || 60) - duration));
-  return sorted[h % Math.min(sorted.length, Math.max(1, Math.ceil(sorted.length / 2)))] || candidates[0];
+  const h = hashStr(n + '|' + ch.name);
+  const [bpmLo, bpmHi] = ch.bpm;
+  const scored = candidates.map((x) => {
+    let score = 0;
+    if (prefer.includes(x.style)) score += 40;
+    if (ch.styles.length && x.style === ch.styles[0]) score += 12;
+    if (!ch.styles.length && x.style === style) score += 25;
+    const bpm = Number(x.bpm) || 120;
+    if (beatSync) {
+      // 卡点优先：节奏能量高、BPM 落在渠道推荐区间
+      score += Math.min(30, (Number(x.energy) || 1) * 6);
+      if (bpm >= bpmLo && bpm <= bpmHi) score += 28;
+      else score -= Math.min(20, Math.min(Math.abs(bpm - bpmLo), Math.abs(bpm - bpmHi)) / 3);
+    } else {
+      if (bpm >= bpmLo && bpm <= bpmHi) score += 10;
+    }
+    // 时长接近视频（可循环，权重较低）
+    score -= Math.min(12, Math.abs((x.duration || 60) - duration) / 20);
+    // 确定性打散，避免每次同一渠道都选中同一首
+    score += ((h ^ hashStr(x.id)) % 1000) / 1000 * 6;
+    return { x, score };
+  });
+  scored.sort((a, b) => b.score - a.score || String(a.x.id).localeCompare(String(b.x.id)));
+  return scored[0] ? scored[0].x : candidates[0];
+}
+
+// ---------- 发布渠道节奏 / 镜头切点检测（用于卡点 BGM） ----------
+function detectCuePoints(file) {
+  return new Promise((resolve) => {
+    const args = ['-hide_banner', '-loglevel', 'info', '-i', file, '-t', '300',
+      '-vf', "fps=4,select='gt(scene,0.28)',showinfo", '-an', '-f', 'null', '-'];
+    const c = spawn(FFMPEG, args, { windowsHide: true });
+    let err = '';
+    c.stderr.on('data', (d) => { err += d.toString(); if (err.length > 200000) err = err.slice(-200000); });
+    c.on('error', () => resolve([]));
+    c.on('close', () => {
+      const times = [];
+      for (const m of err.matchAll(/pts_time:([0-9]+(?:\.[0-9]+)?)/g)) {
+        const t = Number(m[1]);
+        if (Number.isFinite(t) && t >= 0.2 && (!times.length || t - times[times.length - 1] > 0.25)) times.push(t);
+      }
+      resolve(times.slice(0, 400));
+    });
+  });
+}
+
+function computeBeatSync(cues, track) {
+  if (!cues || cues.length < 3) return null;
+  const gaps = [];
+  for (let i = 1; i < cues.length; i++) {
+    const g = cues[i] - cues[i - 1];
+    if (g >= 0.35 && g <= 5.0) gaps.push(g);
+  }
+  if (gaps.length < 2) return null;
+  gaps.sort((a, b) => a - b);
+  const cutPeriod = gaps[Math.floor(gaps.length / 2)];
+  const srcBpm = Number(track && track.bpm) || 120;
+  const targetBpm = Math.max(70, Math.min(180, Math.round(60 / cutPeriod)));
+  let tempo = Math.max(0.80, Math.min(1.25, targetBpm / srcBpm));
+  if (Math.abs(tempo - 1) < 0.03) tempo = 1;
+  const bpm = Math.round(srcBpm * tempo);
+  const period = 60 / bpm;
+  const beatOffset = (Number(track && track.beatOffset) || 0) / tempo;
+  const firstCut = cues[0];
+  const cueOffset = ((beatOffset - firstCut) % period + period) % period;
+  return {
+    cuts: cues.length,
+    cutPeriod: +cutPeriod.toFixed(2),
+    srcBpm,
+    bpm,
+    tempo: +tempo.toFixed(3),
+    cueOffset: +cueOffset.toFixed(3),
+  };
+}
+
+function probeBgmGain(file) {
+  return new Promise((resolve) => {
+    const c = spawn(FFMPEG, ['-hide_banner', '-i', file, '-af', 'volumedetect', '-vn', '-f', 'null', '-'],
+      { windowsHide: true });
+    let err = '';
+    c.stderr.on('data', (d) => { err += d.toString(); });
+    c.on('error', () => resolve(0));
+    c.on('close', () => {
+      const mean = /mean_volume:\s*([-\d.]+)\s*dB/.exec(err);
+      const peak = /max_volume:\s*([-\d.]+)\s*dB/.exec(err);
+      if (!mean) return resolve(0);
+      let gain = -20 - Number(mean[1]);
+      if (peak) gain = Math.min(gain, -1.5 - Number(peak[1]));
+      resolve(Math.round(Math.max(-18, Math.min(18, gain)) * 10) / 10);
+    });
+  });
 }
 
 // ---------- 查找 ffmpeg / ffprobe ----------
@@ -294,30 +429,25 @@ function parseRatio(str) {
 function resolveTargetSize(cfg, srcW, srcH) {
   const r = parseRatio(cfg.ratio === 'custom' ? cfg.customRatio : cfg.ratio) || 16 / 9;
   let tw, th;
-  switch (cfg.sizeMode) {
-    case 'custom':
-      tw = even(Number(cfg.customW) || 1920);
-      th = even(Number(cfg.customH) || 1080);
-      break;
-    case 'short720':
-    case 'short1080':
-    case 'short2160': {
-      const short = Number(cfg.sizeMode.replace('short', ''));
-      if (r >= 1) { th = short; tw = even(short * r); }
-      else { tw = short; th = even(short / r); }
-      break;
-    }
-    case 'auto':
-    default: {
-      // 保持与源视频接近的总像素量，只改变画幅比例
-      const p = Math.max(srcW, 2) * Math.max(srcH, 2);
-      th = even(Math.sqrt(p / r));
-      tw = even(th * r);
-      // 微调使比例误差最小
-      const th2 = even(tw / r);
-      if (Math.abs(th2 / tw - 1 / r) < Math.abs(th / tw - 1 / r)) th = th2;
-      break;
-    }
+  const shortOf = (short) => {
+    if (r >= 1) { th = even(short); tw = even(short * r); }
+    else { tw = even(short); th = even(short / r); }
+  };
+  if (cfg.sizeMode === 'custom') {
+    tw = even(Number(cfg.customW) || 1920);
+    th = even(Number(cfg.customH) || 1080);
+  } else if (cfg.sizeMode === 'source') {
+    // 原分辨率：保持源视频短边像素不降采样，只按目标比例换算长边
+    shortOf(Math.min(Math.max(srcW, 2), Math.max(srcH, 2)));
+  } else if (/^short\d+$/.test(String(cfg.sizeMode || ''))) {
+    shortOf(Number(cfg.sizeMode.slice(5)));
+  } else {
+    // auto：保持与源视频接近的总像素量，只改变画幅比例
+    const p = Math.max(srcW, 2) * Math.max(srcH, 2);
+    th = even(Math.sqrt(p / r));
+    tw = even(th * r);
+    const th2 = even(tw / r);
+    if (Math.abs(th2 / tw - 1 / r) < Math.abs(th / tw - 1 / r)) th = th2;
   }
   return { tw: even(tw), th: even(th), ratio: r };
 }
@@ -418,9 +548,20 @@ function buildArgs(cfg, input, output, probe, audioOpts = {}) {
     else parts.push(`[0:v]${f.vf}[v]`);
     const baseA = vocalsIdx ? `[${vocalsIdx}:a]` : '[0:a]';
     if (bgmIdx) {
-      const vol = Math.max(-40, Math.min(0, Number(cfg.bgmVolume ?? -18)));
+      // gainDb 将不同来源的曲目统一到接近的响度，避免部分 CC0 音频本身过轻导致几乎听不见
+      const vol = Math.max(-40, Math.min(0, Number(cfg.bgmVolume ?? -10)));
+      const gain = Math.max(-18, Math.min(18, Number(audioOpts.bgmGainDb) || 0));
+      const totalVol = +(gain + vol).toFixed(1);
+      const tempo = Math.max(0.8, Math.min(1.25, Number(audioOpts.bgmTempo) || 1));
+      const cueOffset = Math.max(0, Number(audioOpts.bgmCueOffset) || 0);
       const dur = Math.max(1, Number(probe.duration) || 60);
-      parts.push(`[${bgmIdx}:a]volume=${vol}dB,atrim=0:${dur.toFixed(2)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.8,afade=t=out:st=${Math.max(0, dur - 1.5).toFixed(2)}:d=1.5[bg]`);
+      const chain = [`[${bgmIdx}:a]volume=${totalVol}dB`];
+      if (Math.abs(tempo - 1) > 0.001) chain.push(`atempo=${tempo.toFixed(3)}`);
+      if (cueOffset > 0.001) chain.push(`atrim=start=${cueOffset.toFixed(3)}`);
+      chain.push(`atrim=0:${dur.toFixed(2)}`, 'asetpts=PTS-STARTPTS',
+        'afade=t=in:st=0:d=0.6',
+        `afade=t=out:st=${Math.max(0, dur - 1.2).toFixed(2)}:d=1.2[bg]`);
+      parts.push(chain.join(','));
       if (vocalsIdx || probe.hasAudio) {
         parts.push(`${baseA}[bg]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]`);
       } else {
@@ -555,13 +696,13 @@ function separateVocals(input, onProgress, onChild) {
 
 function resolveBgm(cfg, name, duration) {
   const mode = cfg.bgmMode || 'none';
-  if (mode === 'none') return '';
+  if (mode === 'none') return null;
   const lib = loadBgmLibrary();
-  if (!lib.length) return '';
+  if (!lib.length) return null;
   let track = null;
   if (mode === 'manual') track = lib.find((x) => x.id === cfg.bgmId) || null;
   else track = matchBgm(cfg, name, duration);
-  return track ? path.join(BGM_DIR, track.file) : '';
+  return track ? { track, file: path.join(BGM_DIR, track.file) } : null;
 }
 
 function runJob(job) {
@@ -606,15 +747,33 @@ function runJob(job) {
         item.sepProgress = 100;
         logLine(`[${job.id}] AI 人声分离完成，开始画幅转换`);
       }
-      const bgmFile = resolveBgm(job.cfg, item.name, probe.duration);
-      if (bgmFile) audioOpts.bgmFile = bgmFile;
+      const bgmPicked = resolveBgm(job.cfg, item.name, probe.duration);
+      if (bgmPicked) {
+        audioOpts.bgmFile = bgmPicked.file;
+        audioOpts.bgmGainDb = bgmPicked.track.gainDb || 0;
+        const ch = CHANNELS[job.cfg.channel] || CHANNELS.general;
+        const wantBeat = job.cfg.bgmBeatSync === undefined ? ch.beatSync : !!job.cfg.bgmBeatSync;
+        if (wantBeat && job.cfg.bgmMode !== 'manual') {
+          const cues = await detectCuePoints(item.path);
+          const sync = computeBeatSync(cues, bgmPicked.track);
+          if (sync) {
+            audioOpts.bgmTempo = sync.tempo;
+            audioOpts.bgmCueOffset = sync.cueOffset;
+            item.beatSync = sync;
+            logLine(`[${job.id}] BGM 卡点对齐：检测 ${sync.cuts} 个镜头切点，` +
+              `平均 ${sync.cutPeriod}s，节拍 ${sync.srcBpm}→${sync.bpm} BPM（tempo ${sync.tempo}）`);
+          } else {
+            logLine(`[${job.id}] BGM 已匹配：${bgmPicked.track.title}（镜头切点不足，按原始节拍播放）`);
+          }
+        }
+      }
       item.encoder = job.cfg.encoder === 'h264_nvenc' && NVENC_OK ? 'GPU/NVENC' : 'CPU/libx264';
       item.stage = '转换中…';
       const built = buildArgs(job.cfg, item.path, '', probe, audioOpts);
       const out = uniqueOutput(item.path, built.tw, built.th, built.label, job.cfg.outDir || '');
       item.output = out;
       item.target = `${built.tw}x${built.th}`;
-      item.bgm = bgmFile ? path.basename(bgmFile) : '';
+      item.bgm = bgmPicked ? bgmPicked.track.title : '';
       const finalArgs = buildArgs(job.cfg, item.path, out, probe, audioOpts).args;
       item.command = `${FFMPEG} ${finalArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
       job.currentCommand = item.command;
@@ -722,7 +881,34 @@ const server = http.createServer(async (req, res) => {
         ffmpeg: FFMPEG, ffprobe: FFPROBE, cwd: ROOT,
         gpuEncode: NVENC_OK, cuda: CUDA_OK,
         defaultEncoder: NVENC_OK ? 'h264_nvenc' : 'libx264', python: PYTHON,
+        channels: CHANNELS,
       });
+    }
+
+    if (p === '/api/thumbnail' && req.method === 'GET') {
+      const file = url.searchParams.get('path') || '';
+      let st = null;
+      try { st = fs.statSync(file); } catch (_) {}
+      if (!st || !st.isFile()) return json(res, { error: '视频文件不存在' }, 404);
+      const key = crypto.createHash('sha1').update(`${file}|${st.size}|${st.mtimeMs}`).digest('hex');
+      fs.mkdirSync(THUMB_DIR, { recursive: true });
+      const out = path.join(THUMB_DIR, key + '.jpg');
+      const grab = (seek) => new Promise((done) => {
+        const args = ['-y', '-hide_banner', '-loglevel', 'error'];
+        if (seek) args.push('-ss', String(seek));
+        args.push('-i', file, '-frames:v', '1', '-vf', 'scale=360:-2', '-q:v', '4', out);
+        const c = spawn(FFMPEG, args, { windowsHide: true });
+        c.on('error', () => done());
+        c.on('close', () => done());
+      });
+      if (!fs.existsSync(out)) {
+        await grab(0.3);
+        if (!fs.existsSync(out)) await grab(0);
+      }
+      if (!fs.existsSync(out)) return json(res, { error: '无法生成视频封面' }, 404);
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400' });
+      fs.createReadStream(out).pipe(res);
+      return;
     }
 
     if (p.startsWith('/api/bgm/file/') && req.method === 'GET') {
@@ -754,8 +940,11 @@ const server = http.createServer(async (req, res) => {
       const lib = loadBgmLibrary();
       const name = url.searchParams.get('name') || '';
       const duration = Number(url.searchParams.get('duration')) || 0;
-      const auto = duration || name ? matchBgm({ ratio: '16:9' }, name, duration) : null;
-      return json(res, { library: lib, auto });
+      const channel = url.searchParams.get('channel') || 'general';
+      const beatSync = url.searchParams.get('beatSync') !== '0';
+      const cfg = { channel, bgmBeatSync: beatSync };
+      const auto = duration || name ? matchBgm(cfg, name, duration) : null;
+      return json(res, { library: lib, auto, channel: CHANNELS[channel] || CHANNELS.general, channels: CHANNELS });
     }
 
     // 导入本地无版权音乐（如从 YouTube 音乐库下载的音频文件）
@@ -790,6 +979,7 @@ const server = http.createServer(async (req, res) => {
         license: 'USER-PROVIDED', licenseUrl: '',
         source: src, url: '', duration: Math.round(pr.duration || 0),
         tags: ['本地导入'], size: fs.statSync(dest).size,
+        gainDb: await probeBgmGain(dest), bpm: 120, beatOffset: 0, energy: 1,
       };
       lib.push(entry);
       fs.writeFileSync(path.join(BGM_DIR, 'library.json'), JSON.stringify(lib, null, 2), 'utf8');
@@ -910,7 +1100,10 @@ const server = http.createServer(async (req, res) => {
       } else if (cfg.bgmMode === 'auto') {
         bgmTrack = matchBgm(cfg, s.name || '', Number(s.duration) || 0);
       }
-      if (bgmTrack) audioOpts.bgmFile = path.join(BGM_DIR, bgmTrack.file);
+      if (bgmTrack) {
+        audioOpts.bgmFile = path.join(BGM_DIR, bgmTrack.file);
+        audioOpts.bgmGainDb = bgmTrack.gainDb || 0;
+      }
       const built = buildArgs(cfg, '<输入文件>', '<输出文件>.mp4', s, audioOpts);
       const cmd = `${FFMPEG} ${built.args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
       return json(res, { command: cmd, tw: built.tw, th: built.th, fillLabel: built.fillLabel, bgm: bgmTrack });
@@ -1021,17 +1214,27 @@ function publicJob(j) {
       stage: it.stage, sepProgress: it.sepProgress, encoder: it.encoder,
       output: it.output, size: it.size, outSize: it.outSize, saved: it.saved,
       error: it.error, target: it.target, probe: it.probe, command: it.command,
+      bgm: it.bgm, beatSync: it.beatSync,
     })),
   };
 }
 
 function cleanupTemp() {
-  if (!fs.existsSync(TEMP_ROOT)) return;
   const now = Date.now();
-  for (const entry of fs.readdirSync(TEMP_ROOT, { withFileTypes: true })) {
-    const full = path.join(TEMP_ROOT, entry.name);
-    if (now - entry.mtimeMs > TEMP_TTL_MS) {
-      try { fs.rmSync(full, { recursive: true, force: true }); } catch (_) {}
+  if (fs.existsSync(TEMP_ROOT)) {
+    for (const entry of fs.readdirSync(TEMP_ROOT, { withFileTypes: true })) {
+      const full = path.join(TEMP_ROOT, entry.name);
+      if (now - entry.mtimeMs > TEMP_TTL_MS) {
+        try { fs.rmSync(full, { recursive: true, force: true }); } catch (_) {}
+      }
+    }
+  }
+  if (fs.existsSync(THUMB_DIR)) {
+    for (const entry of fs.readdirSync(THUMB_DIR, { withFileTypes: true })) {
+      const full = path.join(THUMB_DIR, entry.name);
+      if (now - entry.mtimeMs > 24 * 3600 * 1000) {
+        try { fs.rmSync(full, { force: true }); } catch (_) {}
+      }
     }
   }
 }

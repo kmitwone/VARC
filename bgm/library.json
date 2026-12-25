@@ -18,7 +18,11 @@
       "avery",
       "cinematic"
     ],
-    "size": 2338282
+    "size": 2338282,
+    "gainDb": -7.7,
+    "bpm": 101,
+    "beatOffset": 0.221,
+    "energy": 2.8
   },
   {
     "id": "bgm04",
@@ -39,7 +43,11 @@
       "Movie",
       "Music"
     ],
-    "size": 1190112
+    "size": 1190112,
+    "gainDb": -7.5,
+    "bpm": 144,
+    "beatOffset": 0.104,
+    "energy": 2.53
   },
   {
     "id": "bgm05",
@@ -60,7 +68,11 @@
       "drama",
       "dramatic"
     ],
-    "size": 1868856
+    "size": 1868856,
+    "gainDb": -5.3,
+    "bpm": 85,
+    "beatOffset": 0.453,
+    "energy": 2.73
   },
   {
     "id": "bgm07",
@@ -81,7 +93,11 @@
       "loop",
       "loops"
     ],
-    "size": 1289880
+    "size": 1289880,
+    "gainDb": 13.7,
+    "bpm": 172,
+    "beatOffset": 0.337,
+    "energy": 3.63
   },
   {
     "id": "bgm08",
@@ -102,7 +118,11 @@
       "melancholic",
       "melancholy"
     ],
-    "size": 841440
+    "size": 841440,
+    "gainDb": -3.6,
+    "bpm": 120,
+    "beatOffset": 0.023,
+    "energy": 3.27
   },
   {
     "id": "bgm09",
@@ -123,7 +143,11 @@
       "detuned",
       "instrument"
     ],
-    "size": 618717
+    "size": 618717,
+    "gainDb": 4.8,
+    "bpm": 80,
+    "beatOffset": 0.07,
+    "energy": 2.75
   },
   {
     "id": "bgm10",
@@ -144,7 +168,11 @@
       "Lo-fi",
       "Lofi"
     ],
-    "size": 914893
+    "size": 914893,
+    "gainDb": -7.6,
+    "bpm": 96,
+    "beatOffset": 0.104,
+    "energy": 2.27
   },
   {
     "id": "bgm11",
@@ -165,7 +193,11 @@
       "Lofi",
       "beat"
     ],
-    "size": 921958
+    "size": 921958,
+    "gainDb": -9.6,
+    "bpm": 96,
+    "beatOffset": 0.36,
+    "energy": 2.81
   },
   {
     "id": "bgm12",
@@ -186,7 +218,11 @@
       "electronic",
       "garbage"
     ],
-    "size": 3869729
+    "size": 3869729,
+    "gainDb": -3.0,
+    "bpm": 78,
+    "beatOffset": 0.755,
+    "energy": 3.05
   },
   {
     "id": "bgm13",
@@ -207,7 +243,11 @@
       "clap",
       "corporate"
     ],
-    "size": 905986
+    "size": 905986,
+    "gainDb": -4.6,
+    "bpm": 101,
+    "beatOffset": 0.255,
+    "energy": 3.52
   },
   {
     "id": "bgm14",
@@ -228,7 +268,11 @@
       "bop",
       "hopping"
     ],
-    "size": 919483
+    "size": 919483,
+    "gainDb": -3.1,
+    "bpm": 99,
+    "beatOffset": 0.267,
+    "energy": 3.22
   },
   {
     "id": "bgm15",
@@ -249,6 +293,1228 @@
       "mallet",
       "original"
     ],
-    "size": 2001034
+    "size": 2001034,
+    "gainDb": -4.0,
+    "bpm": 120,
+    "beatOffset": 0.488,
+    "energy": 2.76
+  },
+  {
+    "title": "Gritty Gated Vapor-Trap Beat",
+    "style": "upbeat",
+    "creator": "CVLTIV8R",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/CVLTIV8R/sounds/839969/",
+    "url": "https://cdn.freesound.org/previews/839/839969_2520418-hq.mp3",
+    "duration": 66,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm16",
+    "file": "bgm16.mp3",
+    "size": 1647898,
+    "gainDb": -10.6,
+    "bpm": 94,
+    "beatOffset": 0.476,
+    "energy": 3.04
+  },
+  {
+    "title": "Spiryt Beat Loop No.1_120bpm",
+    "style": "upbeat",
+    "creator": "ovvcuxs",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/ovvcuxs/sounds/565062/",
+    "url": "https://cdn.freesound.org/previews/565/565062_5747398-hq.mp3",
+    "duration": 34,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm17",
+    "file": "bgm17.mp3",
+    "size": 807180,
+    "gainDb": -10.3,
+    "bpm": 120,
+    "beatOffset": 0.488,
+    "energy": 3.09
+  },
+  {
+    "title": "Electronic beat thing",
+    "style": "upbeat",
+    "creator": "JoMungus",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/JoMungus/sounds/544847/",
+    "url": "https://cdn.freesound.org/previews/544/544847_11865776-hq.mp3",
+    "duration": 59,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm18",
+    "file": "bgm18.mp3",
+    "size": 1433640,
+    "gainDb": -6.6,
+    "bpm": 167,
+    "beatOffset": 0.325,
+    "energy": 3.64
+  },
+  {
+    "title": "Beat loop Fx",
+    "style": "upbeat",
+    "creator": "frankum",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/frankum/sounds/256599/",
+    "url": "https://cdn.freesound.org/previews/256/256599_2305278-hq.mp3",
+    "duration": 43,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm19",
+    "file": "bgm19.mp3",
+    "size": 775619,
+    "gainDb": -2.0,
+    "bpm": 120,
+    "beatOffset": 0.221,
+    "energy": 1.44
+  },
+  {
+    "title": "Jungle Break A# min 140bpm",
+    "style": "upbeat",
+    "creator": "CVLTIV8R",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/CVLTIV8R/sounds/813200/",
+    "url": "https://cdn.freesound.org/previews/813/813200_2520418-hq.mp3",
+    "duration": 130,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm20",
+    "file": "bgm20.mp3",
+    "size": 3133492,
+    "gainDb": -12.3,
+    "bpm": 140,
+    "beatOffset": 0.07,
+    "energy": 3.16
+  },
+  {
+    "title": "Electronic music loop M1",
+    "style": "upbeat",
+    "creator": "frankum",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/frankum/sounds/333795/",
+    "url": "https://cdn.freesound.org/previews/333/333795_2305278-hq.mp3",
+    "duration": 32,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm21",
+    "file": "bgm21.mp3",
+    "size": 804408,
+    "gainDb": -10.8,
+    "bpm": 120,
+    "beatOffset": 0.499,
+    "energy": 3.38
+  },
+  {
+    "title": "Electronic Loop \"Bop'it\" - 140bpm",
+    "style": "upbeat",
+    "creator": "tukyo.eth",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/tukyo.eth/sounds/625530/",
+    "url": "https://cdn.freesound.org/previews/625/625530_13092367-hq.mp3",
+    "duration": 21,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm22",
+    "file": "bgm22.mp3",
+    "size": 523433,
+    "gainDb": -11.7,
+    "bpm": 70,
+    "beatOffset": 0.418,
+    "energy": 2.53
+  },
+  {
+    "title": "Electronic Minute No 197 - unclear long beat loop.wav",
+    "style": "upbeat",
+    "creator": "gis_sweden",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/gis_sweden/sounds/449130/",
+    "url": "https://cdn.freesound.org/previews/449/449130_1391542-hq.mp3",
+    "duration": 60,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm23",
+    "file": "bgm23.mp3",
+    "size": 1477642,
+    "gainDb": -4.0,
+    "bpm": 161,
+    "beatOffset": 0.0,
+    "energy": 3.84
+  },
+  {
+    "title": "Electronic Loop \"Push'it\" - 124bpm",
+    "style": "upbeat",
+    "creator": "tukyo.eth",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/tukyo.eth/sounds/625531/",
+    "url": "https://cdn.freesound.org/previews/625/625531_13092367-hq.mp3",
+    "duration": 62,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm24",
+    "file": "bgm24.mp3",
+    "size": 1574123,
+    "gainDb": -4.7,
+    "bpm": 123,
+    "beatOffset": 0.07,
+    "energy": 3.1
+  },
+  {
+    "title": "something from almost nothing",
+    "style": "upbeat",
+    "creator": "lonerdroner",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/lonerdroner/sounds/712671/",
+    "url": "https://cdn.freesound.org/previews/712/712671_15314137-hq.mp3",
+    "duration": 144,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm25",
+    "file": "bgm25.mp3",
+    "size": 3341220,
+    "gainDb": 0.9,
+    "bpm": 76,
+    "beatOffset": 0.731,
+    "energy": 2.78
+  },
+  {
+    "title": "Electronic Minute No 133 - Sequence in C Comparator Made Tibre.wav",
+    "style": "upbeat",
+    "creator": "gis_sweden",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/gis_sweden/sounds/434622/",
+    "url": "https://cdn.freesound.org/previews/434/434622_1391542-hq.mp3",
+    "duration": 31,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm26",
+    "file": "bgm26.mp3",
+    "size": 845221,
+    "gainDb": -4.5,
+    "bpm": 126,
+    "beatOffset": 0.255,
+    "energy": 4.16
+  },
+  {
+    "title": "The Pattern (loop)",
+    "style": "upbeat",
+    "creator": "SondreDrakensson",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/SondreDrakensson/sounds/529291/",
+    "url": "https://cdn.freesound.org/previews/529/529291_6628165-hq.mp3",
+    "duration": 59,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm27",
+    "file": "bgm27.mp3",
+    "size": 1457954,
+    "gainDb": -5.0,
+    "bpm": 98,
+    "beatOffset": 0.081,
+    "energy": 3.1
+  },
+  {
+    "title": "Sad Guitar Beat",
+    "style": "upbeat",
+    "creator": "Seth_Makes_Sounds",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Seth_Makes_Sounds/sounds/684500/",
+    "url": "https://cdn.freesound.org/previews/684/684500_13228046-hq.mp3",
+    "duration": 132,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm28",
+    "file": "bgm28.mp3",
+    "size": 3060864,
+    "gainDb": -4.4,
+    "bpm": 120,
+    "beatOffset": 0.499,
+    "energy": 3.06
+  },
+  {
+    "title": "Upbeat loop",
+    "style": "upbeat",
+    "creator": "mistermender",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/mistermender/sounds/512340/",
+    "url": "https://cdn.freesound.org/previews/512/512340_5332360-hq.mp3",
+    "duration": 58,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm29",
+    "file": "bgm29.mp3",
+    "size": 1390220,
+    "gainDb": -11.1,
+    "bpm": 126,
+    "beatOffset": 0.255,
+    "energy": 3.17
+  },
+  {
+    "title": "Upbeat Game Loop - Aurora Ride",
+    "style": "upbeat",
+    "creator": "Venus17",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Venus17/sounds/841299/",
+    "url": "https://cdn.freesound.org/previews/841/841299_18297633-hq.mp3",
+    "duration": 31,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm30",
+    "file": "bgm30.mp3",
+    "size": 729369,
+    "gainDb": -7.2,
+    "bpm": 123,
+    "beatOffset": 0.476,
+    "energy": 3.37
+  },
+  {
+    "title": "Upbeat124.wav",
+    "style": "upbeat",
+    "creator": "BaDoink",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/BaDoink/sounds/573986/",
+    "url": "https://cdn.freesound.org/previews/573/573986_2019171-hq.mp3",
+    "duration": 46,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm31",
+    "file": "bgm31.mp3",
+    "size": 1086817,
+    "gainDb": -12.3,
+    "bpm": 123,
+    "beatOffset": 0.174,
+    "energy": 2.92
+  },
+  {
+    "title": "Piano Synth Loop",
+    "style": "upbeat",
+    "creator": "EEE3333E",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/EEE3333E/sounds/854558/",
+    "url": "https://cdn.freesound.org/previews/854/854558_17604172-hq.mp3",
+    "duration": 20,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm32",
+    "file": "bgm32.mp3",
+    "size": 515749,
+    "gainDb": -8.5,
+    "bpm": 96,
+    "beatOffset": 0.035,
+    "energy": 3.62
+  },
+  {
+    "title": "upbeat 80s synth",
+    "style": "upbeat",
+    "creator": "solarpsychedelic",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/solarpsychedelic/sounds/749977/",
+    "url": "https://cdn.freesound.org/previews/749/749977_8645255-hq.mp3",
+    "duration": 26,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm33",
+    "file": "bgm33.mp3",
+    "size": 585953,
+    "gainDb": -0.4,
+    "bpm": 120,
+    "beatOffset": 0.081,
+    "energy": 3.93
+  },
+  {
+    "title": "SHADY",
+    "style": "upbeat",
+    "creator": "MadGravityStudio",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/MadGravityStudio/sounds/789664/",
+    "url": "https://cdn.freesound.org/previews/789/789664_11042058-hq.mp3",
+    "duration": 73,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm34",
+    "file": "bgm34.mp3",
+    "size": 1726752,
+    "gainDb": -0.9,
+    "bpm": 105,
+    "beatOffset": 0.139,
+    "energy": 3.01
+  },
+  {
+    "title": "Space Arp F Chords.wav",
+    "style": "upbeat",
+    "creator": "BuytheField",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/BuytheField/sounds/473996/",
+    "url": "https://cdn.freesound.org/previews/473/473996_4438873-hq.mp3",
+    "duration": 151,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm35",
+    "file": "bgm35.mp3",
+    "size": 3405697,
+    "gainDb": -7.8,
+    "bpm": 178,
+    "beatOffset": 0.151,
+    "energy": 3.18
+  },
+  {
+    "title": "Brass Loop 2",
+    "style": "upbeat",
+    "creator": "EEE3333E",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/EEE3333E/sounds/843042/",
+    "url": "https://cdn.freesound.org/previews/843/843042_17604172-hq.mp3",
+    "duration": 19,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm36",
+    "file": "bgm36.mp3",
+    "size": 454162,
+    "gainDb": -8.3,
+    "bpm": 103,
+    "beatOffset": 0.546,
+    "energy": 3.09
+  },
+  {
+    "title": "live laugh love",
+    "style": "upbeat",
+    "creator": "LFsound42",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/LFsound42/sounds/749377/",
+    "url": "https://cdn.freesound.org/previews/749/749377_4666799-hq.mp3",
+    "duration": 36,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm37",
+    "file": "bgm37.mp3",
+    "size": 854104,
+    "gainDb": 14.4,
+    "bpm": 92,
+    "beatOffset": 0.313,
+    "energy": 2.79
+  },
+  {
+    "title": "joyful bells - 120bpm",
+    "style": "upbeat",
+    "creator": "solarpsychedelic",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/solarpsychedelic/sounds/848396/",
+    "url": "https://cdn.freesound.org/previews/848/848396_8645255-hq.mp3",
+    "duration": 60,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm38",
+    "file": "bgm38.mp3",
+    "size": 1393035,
+    "gainDb": -2.4,
+    "bpm": 161,
+    "beatOffset": 0.279,
+    "energy": 2.99
+  },
+  {
+    "title": "A Ukulele Tune",
+    "style": "upbeat",
+    "creator": "shaunhillyard",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/shaunhillyard/sounds/830500/",
+    "url": "https://cdn.freesound.org/previews/830/830500_4759831-hq.mp3",
+    "duration": 22,
+    "tags": [
+      "CC0",
+      "upbeat"
+    ],
+    "id": "bgm39",
+    "file": "bgm39.mp3",
+    "size": 423504,
+    "gainDb": -2.7,
+    "bpm": 86,
+    "beatOffset": 0.383,
+    "energy": 3.21
+  },
+  {
+    "title": "Wonders [cinematic background music][107 bpm]",
+    "style": "cinematic",
+    "creator": "Seth_Makes_Sounds",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Seth_Makes_Sounds/sounds/814843/",
+    "url": "https://cdn.freesound.org/previews/814/814843_13228046-hq.mp3",
+    "duration": 238,
+    "tags": [
+      "CC0",
+      "cinematic"
+    ],
+    "id": "bgm40",
+    "file": "bgm40.mp3",
+    "size": 2054664,
+    "gainDb": -4.1,
+    "bpm": 108,
+    "beatOffset": 0.488,
+    "energy": 2.62
+  },
+  {
+    "title": "Dark Sad Mood Orchestra Synth Strings Drone Dramatic Thriller Cinematic Music Surround.wav",
+    "style": "cinematic",
+    "creator": "szegvari",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/szegvari/sounds/610534/",
+    "url": "https://cdn.freesound.org/previews/610/610534_2282212-hq.mp3",
+    "duration": 82,
+    "tags": [
+      "CC0",
+      "cinematic"
+    ],
+    "id": "bgm41",
+    "file": "bgm41.mp3",
+    "size": 1880928,
+    "gainDb": -3.4,
+    "bpm": 152,
+    "beatOffset": 0.128,
+    "energy": 2.61
+  },
+  {
+    "title": "Fish - Cinematic soundtrack background music.wav",
+    "style": "cinematic",
+    "creator": "szegvari",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/szegvari/sounds/593910/",
+    "url": "https://cdn.freesound.org/previews/593/593910_2282212-hq.mp3",
+    "duration": 66,
+    "tags": [
+      "CC0",
+      "cinematic"
+    ],
+    "id": "bgm42",
+    "file": "bgm42.mp3",
+    "size": 1589664,
+    "gainDb": -2.3,
+    "bpm": 120,
+    "beatOffset": 0.441,
+    "energy": 2.47
+  },
+  {
+    "title": "Dark Night Sad Mood String Violin Viola Drone 120Bpm Thriller Cinematic Music.wav",
+    "style": "cinematic",
+    "creator": "szegvari",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/szegvari/sounds/612949/",
+    "url": "https://cdn.freesound.org/previews/612/612949_2282212-hq.mp3",
+    "duration": 82,
+    "tags": [
+      "CC0",
+      "cinematic"
+    ],
+    "id": "bgm43",
+    "file": "bgm43.mp3",
+    "size": 1875840,
+    "gainDb": -5.0,
+    "bpm": 178,
+    "beatOffset": 0.093,
+    "energy": 2.7
+  },
+  {
+    "title": "Movie Action Trailer Marimba Female Male Choir Atmo Music Cinematic 120Bpm Mastered.wav",
+    "style": "cinematic",
+    "creator": "szegvari",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/szegvari/sounds/622233/",
+    "url": "https://cdn.freesound.org/previews/622/622233_2282212-hq.mp3",
+    "duration": 73,
+    "tags": [
+      "CC0",
+      "cinematic"
+    ],
+    "id": "bgm44",
+    "file": "bgm44.mp3",
+    "size": 1730688,
+    "gainDb": -7.6,
+    "bpm": 80,
+    "beatOffset": 0.139,
+    "energy": 3.05
+  },
+  {
+    "title": "Dark Sad Mood Orchestra Strings Piano Choir Cinematic Music Atmo Ambient Surround.wav",
+    "style": "cinematic",
+    "creator": "szegvari",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/szegvari/sounds/610532/",
+    "url": "https://cdn.freesound.org/previews/610/610532_2282212-hq.mp3",
+    "duration": 73,
+    "tags": [
+      "CC0",
+      "cinematic"
+    ],
+    "id": "bgm45",
+    "file": "bgm45.mp3",
+    "size": 1676160,
+    "gainDb": -3.5,
+    "bpm": 178,
+    "beatOffset": 0.128,
+    "energy": 2.73
+  },
+  {
+    "title": "Dark night city Keys Piano Music Dramatic Cinematic",
+    "style": "cinematic",
+    "creator": "szegvari",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/szegvari/sounds/583487/",
+    "url": "https://cdn.freesound.org/previews/583/583487_2282212-hq.mp3",
+    "duration": 58,
+    "tags": [
+      "CC0",
+      "cinematic"
+    ],
+    "id": "bgm46",
+    "file": "bgm46.mp3",
+    "size": 1351392,
+    "gainDb": -5.9,
+    "bpm": 120,
+    "beatOffset": 0.07,
+    "energy": 2.61
+  },
+  {
+    "title": "Slow Sad Mood Orchestral Strings Choir Cinematic Ambient Atmo Music Surround.wav",
+    "style": "cinematic",
+    "creator": "szegvari",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/szegvari/sounds/609657/",
+    "url": "https://cdn.freesound.org/previews/609/609657_2282212-hq.mp3",
+    "duration": 82,
+    "tags": [
+      "CC0",
+      "cinematic"
+    ],
+    "id": "bgm47",
+    "file": "bgm47.mp3",
+    "size": 1888608,
+    "gainDb": -4.1,
+    "bpm": 178,
+    "beatOffset": 0.163,
+    "energy": 2.89
+  },
+  {
+    "title": "Party Retro Organ Synth Talkbox 90s 120bpm Mastered Cinematic Music.wav",
+    "style": "cinematic",
+    "creator": "szegvari",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/szegvari/sounds/613648/",
+    "url": "https://cdn.freesound.org/previews/613/613648_2282212-hq.mp3",
+    "duration": 68,
+    "tags": [
+      "CC0",
+      "cinematic"
+    ],
+    "id": "bgm48",
+    "file": "bgm48.mp3",
+    "size": 1685712,
+    "gainDb": -6.3,
+    "bpm": 123,
+    "beatOffset": 0.104,
+    "energy": 2.6
+  },
+  {
+    "title": "Jungle tribal hut - Jungle Cinematic Tribal Drums Cajon Synth Atmo Music Background Drama.wav",
+    "style": "cinematic",
+    "creator": "szegvari",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/szegvari/sounds/595750/",
+    "url": "https://cdn.freesound.org/previews/595/595750_2282212-hq.mp3",
+    "duration": 71,
+    "tags": [
+      "CC0",
+      "cinematic"
+    ],
+    "id": "bgm49",
+    "file": "bgm49.mp3",
+    "size": 1795536,
+    "gainDb": -4.1,
+    "bpm": 96,
+    "beatOffset": 0.244,
+    "energy": 3.04
+  },
+  {
+    "title": "Egypt action - Cinematic soundtrack background music.wav",
+    "style": "cinematic",
+    "creator": "szegvari",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/szegvari/sounds/593911/",
+    "url": "https://cdn.freesound.org/previews/593/593911_2282212-hq.mp3",
+    "duration": 66,
+    "tags": [
+      "CC0",
+      "cinematic"
+    ],
+    "id": "bgm50",
+    "file": "bgm50.mp3",
+    "size": 1557408,
+    "gainDb": -6.6,
+    "bpm": 80,
+    "beatOffset": 0.453,
+    "energy": 2.92
+  },
+  {
+    "title": "Dark Night - Piano Sad Mood Drama Slow Chill Thriller Cinematic Experimental Modern Atmo Music Surround.wav",
+    "style": "cinematic",
+    "creator": "szegvari",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/szegvari/sounds/610640/",
+    "url": "https://cdn.freesound.org/previews/610/610640_2282212-hq.mp3",
+    "duration": 74,
+    "tags": [
+      "CC0",
+      "cinematic"
+    ],
+    "id": "bgm51",
+    "file": "bgm51.mp3",
+    "size": 1721472,
+    "gainDb": -3.8,
+    "bpm": 136,
+    "beatOffset": 0.163,
+    "energy": 2.49
+  },
+  {
+    "title": "Awesome Emotional Piano",
+    "style": "emotional",
+    "creator": "Endersniper123",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Endersniper123/sounds/215767/",
+    "url": "https://cdn.freesound.org/previews/215/215767_4013639-hq.mp3",
+    "duration": 64,
+    "tags": [
+      "CC0",
+      "emotional"
+    ],
+    "id": "bgm52",
+    "file": "bgm52.mp3",
+    "size": 1456906,
+    "gainDb": 4.2,
+    "bpm": 120,
+    "beatOffset": 0.012,
+    "energy": 2.74
+  },
+  {
+    "title": "Emotional Piano 001 (D#-90)",
+    "style": "emotional",
+    "creator": "Xinematix",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Xinematix/sounds/491284/",
+    "url": "https://cdn.freesound.org/previews/491/491284_4882128-hq.mp3",
+    "duration": 21,
+    "tags": [
+      "CC0",
+      "emotional"
+    ],
+    "id": "bgm53",
+    "file": "bgm53.mp3",
+    "size": 497359,
+    "gainDb": -4.0,
+    "bpm": 120,
+    "beatOffset": 0.163,
+    "energy": 3.18
+  },
+  {
+    "title": "Emotional Piano Riff",
+    "style": "emotional",
+    "creator": "rom2014",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/rom2014/sounds/235972/",
+    "url": "https://cdn.freesound.org/previews/235/235972_2697535-hq.mp3",
+    "duration": 24,
+    "tags": [
+      "CC0",
+      "emotional"
+    ],
+    "id": "bgm54",
+    "file": "bgm54.mp3",
+    "size": 561104,
+    "gainDb": -5.2,
+    "bpm": 76,
+    "beatOffset": 0.488,
+    "energy": 2.54
+  },
+  {
+    "title": "Emotional Piano",
+    "style": "emotional",
+    "creator": "Migfus20",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Migfus20/sounds/759641/",
+    "url": "https://cdn.freesound.org/previews/759/759641_12295155-hq.mp3",
+    "duration": 168,
+    "tags": [
+      "CC0",
+      "emotional"
+    ],
+    "id": "bgm55",
+    "file": "bgm55.mp3",
+    "size": 3844272,
+    "gainDb": 8.8,
+    "bpm": 92,
+    "beatOffset": 0.046,
+    "energy": 2.47
+  },
+  {
+    "title": "Free Cinematic Emotional Piano [92bpm] [D Major]",
+    "style": "emotional",
+    "creator": "deadrobotmusic",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/deadrobotmusic/sounds/668907/",
+    "url": "https://cdn.freesound.org/previews/668/668907_11532701-hq.mp3",
+    "duration": 55,
+    "tags": [
+      "CC0",
+      "emotional"
+    ],
+    "id": "bgm56",
+    "file": "bgm56.mp3",
+    "size": 1228148,
+    "gainDb": -0.5,
+    "bpm": 120,
+    "beatOffset": 0.267,
+    "energy": 1.53
+  },
+  {
+    "title": "delicate felt piano, sparse atmospheric chords, warm mechanical keystrokes, emotional resolution, introspective, quiet m",
+    "style": "emotional",
+    "creator": "shqiptarbas",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/shqiptarbas/sounds/868509/",
+    "url": "https://cdn.freesound.org/previews/868/868509_19169935-hq.mp3",
+    "duration": 174,
+    "tags": [
+      "CC0",
+      "emotional"
+    ],
+    "id": "bgm57",
+    "file": "bgm57.mp3",
+    "size": 3973968,
+    "gainDb": -1.0,
+    "bpm": 178,
+    "beatOffset": 0.0,
+    "energy": 2.9
+  },
+  {
+    "title": "Emotional Lil Orchestra.wav",
+    "style": "emotional",
+    "creator": "luhenriking",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/luhenriking/sounds/435924/",
+    "url": "https://cdn.freesound.org/previews/435/435924_7350328-hq.mp3",
+    "duration": 79,
+    "tags": [
+      "CC0",
+      "emotional"
+    ],
+    "id": "bgm58",
+    "file": "bgm58.mp3",
+    "size": 1813349,
+    "gainDb": -5.6,
+    "bpm": 91,
+    "beatOffset": 0.615,
+    "energy": 2.4
+  },
+  {
+    "title": "Type 3 Sad Violine Piano Music Low",
+    "style": "emotional",
+    "creator": "rahulsawla_",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/rahulsawla_/sounds/759033/",
+    "url": "https://cdn.freesound.org/previews/759/759033_9857760-hq.mp3",
+    "duration": 61,
+    "tags": [
+      "CC0",
+      "emotional"
+    ],
+    "id": "bgm59",
+    "file": "bgm59.mp3",
+    "size": 1409856,
+    "gainDb": -3.8,
+    "bpm": 178,
+    "beatOffset": 0.302,
+    "energy": 2.74
+  },
+  {
+    "title": "Type 1 Sad Violin Piano Music All Mix",
+    "style": "emotional",
+    "creator": "rahulsawla_",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/rahulsawla_/sounds/759031/",
+    "url": "https://cdn.freesound.org/previews/759/759031_9857760-hq.mp3",
+    "duration": 61,
+    "tags": [
+      "CC0",
+      "emotional"
+    ],
+    "id": "bgm60",
+    "file": "bgm60.mp3",
+    "size": 1420704,
+    "gainDb": -12.5,
+    "bpm": 178,
+    "beatOffset": 0.29,
+    "energy": 2.89
+  },
+  {
+    "title": "Emotional Original Soundtrack - FORGIVENESS",
+    "style": "emotional",
+    "creator": "Magmi.Soundtracks",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Magmi.Soundtracks/sounds/478246/",
+    "url": "https://cdn.freesound.org/previews/478/478246_6900479-hq.mp3",
+    "duration": 183,
+    "tags": [
+      "CC0",
+      "emotional"
+    ],
+    "id": "bgm61",
+    "file": "bgm61.mp3",
+    "size": 4166699,
+    "gainDb": 3.8,
+    "bpm": 129,
+    "beatOffset": 0.093,
+    "energy": 2.91
+  },
+  {
+    "title": "Type 2 Sad Violin Piano Music High",
+    "style": "emotional",
+    "creator": "rahulsawla_",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/rahulsawla_/sounds/759032/",
+    "url": "https://cdn.freesound.org/previews/759/759032_9857760-hq.mp3",
+    "duration": 61,
+    "tags": [
+      "CC0",
+      "emotional"
+    ],
+    "id": "bgm62",
+    "file": "bgm62.mp3",
+    "size": 1442880,
+    "gainDb": -7.6,
+    "bpm": 178,
+    "beatOffset": 0.29,
+    "energy": 2.83
+  },
+  {
+    "title": "Waves Of Emotion Crashing Over A Strong Heart",
+    "style": "emotional",
+    "creator": "CraigHodges",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/CraigHodges/sounds/663686/",
+    "url": "https://cdn.freesound.org/previews/663/663686_13159150-hq.mp3",
+    "duration": 203,
+    "tags": [
+      "CC0",
+      "emotional"
+    ],
+    "id": "bgm63",
+    "file": "bgm63.mp3",
+    "size": 1754400,
+    "gainDb": 6.2,
+    "bpm": 178,
+    "beatOffset": 0.116,
+    "energy": 2.98
+  },
+  {
+    "title": "Lofi Hip Hop Loop",
+    "style": "chill",
+    "creator": "TheWandermiles",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/TheWandermiles/sounds/708776/",
+    "url": "https://cdn.freesound.org/previews/708/708776_1696610-hq.mp3",
+    "duration": 30,
+    "tags": [
+      "CC0",
+      "chill"
+    ],
+    "id": "bgm64",
+    "file": "bgm64.mp3",
+    "size": 730272,
+    "gainDb": -0.5,
+    "bpm": 80,
+    "beatOffset": 0.012,
+    "energy": 3.56
+  },
+  {
+    "title": "Easy Hip-Hop Beat + Bass",
+    "style": "chill",
+    "creator": "Teacoma",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Teacoma/sounds/435872/",
+    "url": "https://cdn.freesound.org/previews/435/435872_3356610-hq.mp3",
+    "duration": 25,
+    "tags": [
+      "CC0",
+      "chill"
+    ],
+    "id": "bgm65",
+    "file": "bgm65.mp3",
+    "size": 571249,
+    "gainDb": -6.3,
+    "bpm": 96,
+    "beatOffset": 0.313,
+    "energy": 3.64
+  },
+  {
+    "title": "Down-fi Hop w Bass 65bpm",
+    "style": "chill",
+    "creator": "CVLTIV8R",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/CVLTIV8R/sounds/806474/",
+    "url": "https://cdn.freesound.org/previews/806/806474_2520418-hq.mp3",
+    "duration": 22,
+    "tags": [
+      "CC0",
+      "chill"
+    ],
+    "id": "bgm66",
+    "file": "bgm66.mp3",
+    "size": 532996,
+    "gainDb": -2.9,
+    "bpm": 129,
+    "beatOffset": 0.418,
+    "energy": 3.53
+  },
+  {
+    "title": "simple relaxing guitar loop",
+    "style": "chill",
+    "creator": "Kodack",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Kodack/sounds/395037/",
+    "url": "https://cdn.freesound.org/previews/395/395037_2276808-hq.mp3",
+    "duration": 48,
+    "tags": [
+      "CC0",
+      "chill"
+    ],
+    "id": "bgm67",
+    "file": "bgm67.mp3",
+    "size": 1191054,
+    "gainDb": -0.8,
+    "bpm": 98,
+    "beatOffset": 0.488,
+    "energy": 2.69
+  },
+  {
+    "title": "2020-01-10 Stems Bass Bus.wav",
+    "style": "chill",
+    "creator": "Doctor_Dreamchip",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Doctor_Dreamchip/sounds/501799/",
+    "url": "https://cdn.freesound.org/previews/501/501799_8462944-hq.mp3",
+    "duration": 169,
+    "tags": [
+      "CC0",
+      "chill"
+    ],
+    "id": "bgm68",
+    "file": "bgm68.mp3",
+    "size": 2951754,
+    "gainDb": -0.4,
+    "bpm": 83,
+    "beatOffset": 0.151,
+    "energy": 2.41
+  },
+  {
+    "title": "Eclectic - Smooth Keys.wav",
+    "style": "chill",
+    "creator": "deleted_user_14795591",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/deleted_user_14795591/sounds/680620/",
+    "url": "https://cdn.freesound.org/previews/680/680620_14795591-hq.mp3",
+    "duration": 21,
+    "tags": [
+      "CC0",
+      "chill"
+    ],
+    "id": "bgm69",
+    "file": "bgm69.mp3",
+    "size": 490611,
+    "gainDb": -2.9,
+    "bpm": 178,
+    "beatOffset": 0.267,
+    "energy": 2.1
+  },
+  {
+    "title": "Haha Void - Free Haha Void Type Beat / Instrumental ♡( ◡‿◡ )",
+    "style": "chill",
+    "creator": "HAHAVOID",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/HAHAVOID/sounds/819834/",
+    "url": "https://cdn.freesound.org/previews/819/819834_17745512-hq.mp3",
+    "duration": 142,
+    "tags": [
+      "CC0",
+      "chill"
+    ],
+    "id": "bgm70",
+    "file": "bgm70.mp3",
+    "size": 3405394,
+    "gainDb": -9.2,
+    "bpm": 167,
+    "beatOffset": 0.29,
+    "energy": 3.35
+  },
+  {
+    "title": "2020-01-04",
+    "style": "chill",
+    "creator": "Doctor_Dreamchip",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Doctor_Dreamchip/sounds/501137/",
+    "url": "https://cdn.freesound.org/previews/501/501137_8462944-hq.mp3",
+    "duration": 84,
+    "tags": [
+      "CC0",
+      "chill"
+    ],
+    "id": "bgm71",
+    "file": "bgm71.mp3",
+    "size": 1867168,
+    "gainDb": -3.1,
+    "bpm": 172,
+    "beatOffset": 0.337,
+    "energy": 2.77
+  },
+  {
+    "title": "2020-03-30 XD250 Drums",
+    "style": "chill",
+    "creator": "Doctor_Dreamchip",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/Doctor_Dreamchip/sounds/512314/",
+    "url": "https://cdn.freesound.org/previews/512/512314_8462944-hq.mp3",
+    "duration": 203,
+    "tags": [
+      "CC0",
+      "chill"
+    ],
+    "id": "bgm72",
+    "file": "bgm72.mp3",
+    "size": 1637328,
+    "gainDb": -1.4,
+    "bpm": 172,
+    "beatOffset": 0.104,
+    "energy": 3.05
+  },
+  {
+    "title": "Trap Melody 3",
+    "style": "chill",
+    "creator": "FreeSampleMelodies",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://freesound.org/people/FreeSampleMelodies/sounds/509271/",
+    "url": "https://cdn.freesound.org/previews/509/509271_11089637-hq.mp3",
+    "duration": 24,
+    "tags": [
+      "CC0",
+      "chill"
+    ],
+    "id": "bgm73",
+    "file": "bgm73.mp3",
+    "size": 546612,
+    "gainDb": 1.5,
+    "bpm": 161,
+    "beatOffset": 0.012,
+    "energy": 2.7
   }
 ]

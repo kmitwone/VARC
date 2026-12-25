@@ -77,6 +77,24 @@
     </div>
 
     <div class="sub-block">
+      <label class="label">发布渠道（自动匹配画幅、清晰度与配乐风格）</label>
+      <select id="channelSelect">
+        <option value="general">通用 / 不指定</option>
+        <option value="youtube">YouTube 长视频 · 16:9 / 1080P · 叙事配乐</option>
+        <option value="shorts">YouTube Shorts · 9:16 / 1080P · 强节奏卡点</option>
+        <option value="tiktok">TikTok / 抖音 · 9:16 / 1080P · 卡点节拍</option>
+        <option value="reels">Instagram Reels · 9:16 / 1080P · 快切卡点</option>
+        <option value="xhs">小红书 · 4:5 / 1080P · 舒缓轻节奏</option>
+        <option value="bilibili">哔哩哔哩 B站 · 16:9 / 1080P · 明快有节奏</option>
+      </select>
+      <label class="check-row compact">
+        <input type="checkbox" id="channelFormatSync" checked>
+        <span><b>切换渠道时自动套用推荐画幅与清晰度</b><small>仅影响推荐值，之后仍可手动调整</small></span>
+      </label>
+      <div class="note" id="channelHint">按视频内容与时长自动匹配</div>
+    </div>
+
+    <div class="sub-block">
       <label class="label">目标画幅比例</label>
       <div class="ratio-grid" id="ratioGrid">
         <button class="ratio-btn active" data-ratio="16:9"><b>16:9</b><span>横屏 · YouTube</span></button>
@@ -94,12 +112,15 @@
     </div>
 
     <div class="sub-block">
-      <label class="label">输出尺寸</label>
-      <div class="seg" id="sizeSeg">
-        <button class="seg-btn active" data-size="auto">自动（保持原像素量）</button>
-        <button class="seg-btn" data-size="short720">短边 720</button>
-        <button class="seg-btn" data-size="short1080">短边 1080</button>
-        <button class="seg-btn" data-size="short2160">短边 2160</button>
+      <label class="label">清晰度（输出分辨率）</label>
+      <div class="seg clarity-seg" id="sizeSeg">
+        <button class="seg-btn active" data-size="source">原分辨率（不降采样）</button>
+        <button class="seg-btn" data-size="short480">480P</button>
+        <button class="seg-btn" data-size="short720">720P</button>
+        <button class="seg-btn" data-size="short1080">1080P</button>
+        <button class="seg-btn" data-size="short1440">2K · 1440P</button>
+        <button class="seg-btn" data-size="short2160">4K · 2160P</button>
+        <button class="seg-btn" data-size="auto">自动（保持像素量）</button>
         <button class="seg-btn" data-size="custom">自定义</button>
       </div>
       <div class="inline-input hidden" id="customSizeRow">
@@ -108,6 +129,7 @@
         <input id="customH" type="number" value="1080" min="2" step="2" placeholder="高">
         <span class="note">偶数像素</span>
       </div>
+      <div class="note">按短边定义清晰度：横屏 1080P = 1920×1080，竖屏 1080P = 1080×1920；实际尺寸随目标画幅联动。</div>
     </div>
 
     <div class="sub-block">
@@ -231,12 +253,16 @@
 
       <div class="opts hidden" id="bgmOpts">
         <div class="slider-row">
-          <label>BGM 音量 <em id="bgmVolVal">-18 dB</em></label>
-          <input type="range" id="bgmVolume" min="-36" max="-6" value="-18">
-          <div class="scale-note"><span>更轻，不盖人声</span><span>更响</span></div>
+          <label>BGM 音量 <em id="bgmVolVal">-10 dB</em></label>
+          <input type="range" id="bgmVolume" min="-36" max="0" value="-10">
+          <div class="scale-note"><span>更轻，不盖人声</span><span>更响（已自动统一响度）</span></div>
         </div>
+        <label class="check-row compact" id="bgmBeatRow">
+          <input type="checkbox" id="bgmBeatSync" checked>
+          <span><b>自动卡点对齐镜头切换</b><small>检测视频镜头切点，微调 BGM 节拍速度并对齐第一切点（仅自动匹配时生效）</small></span>
+        </label>
         <div id="bgmAutoBox" class="hidden">
-          <div class="mini-label">自动匹配结果（按文件名与时长）</div>
+          <div class="mini-label">自动匹配结果（按发布渠道 + 视频内容 + 时长）</div>
           <div class="bgm-auto-line" id="bgmAutoHint">选择视频后显示</div>
         </div>
         <div id="bgmManualBox" class="hidden">
