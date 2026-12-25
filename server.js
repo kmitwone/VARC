@@ -902,14 +902,28 @@ function cleanupTemp() {
   }
 }
 
+const LOCAL_URL = `http://127.0.0.1:${PORT}`;
+server.on('error', (e) => {
+  if (e.code === 'EADDRINUSE') {
+    console.log(`\n端口 ${PORT} 已被占用，VARC 可能已在运行，请直接打开 ${LOCAL_URL}`);
+    if (process.platform === 'win32' && !process.env.NO_BROWSER) {
+      try {
+        spawn('cmd', ['/c', 'start', '', LOCAL_URL], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+      } catch (_) {}
+    }
+    process.exit(0);
+  }
+  console.error('服务启动失败:', e.message);
+  process.exit(1);
+});
+
 server.listen(PORT, '127.0.0.1', () => {
-  const url = `http://127.0.0.1:${PORT}`;
   cleanupTemp();
   setInterval(cleanupTemp, 5 * 60 * 1000).unref();
-  console.log(`\n视频比例转换工具已启动: ${url}`);
+  console.log(`\n视频比例转换工具已启动: ${LOCAL_URL}`);
   console.log(`ffmpeg: ${FFMPEG}`);
   if (process.platform === 'win32' && !process.env.NO_BROWSER) {
-    spawn('cmd', ['/c', 'start', '', url], { windowsHide: true, detached: true, stdio: 'ignore' })
+    spawn('cmd', ['/c', 'start', '', LOCAL_URL], { windowsHide: true, detached: true, stdio: 'ignore' })
       .unref();
   }
 });
