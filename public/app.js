@@ -20,6 +20,7 @@ const state = {
     focusX: 0.5, focusY: 0.5,
     encoder: 'h264_nvenc', preset: 'medium', crf: 22, maxRate: 0,
     audioCopy: true, outDir: '', lossless: false, fast: false,
+    autoAlign: true, fastMux: false,
     vocalOnly: false, bgmMode: 'none', bgmId: '', bgmVolume: -10,
     bgmBeatSync: true, avOffsetMs: 0,
   },
@@ -29,6 +30,7 @@ const state = {
   visitedDirs: new Set(),
   curDir: '',
   currentJobId: null,
+  jobs: [],
   bgmLibrary: [],
   bgmAuto: null,
 };
@@ -80,6 +82,8 @@ function applyCfg(c) {
   check('vocalOnly', state.cfg.vocalOnly);
   check('lossless', state.cfg.lossless);
   check('fastMode', state.cfg.fast);
+  check('autoAlign', state.cfg.autoAlign !== false);
+  check('fastMux', state.cfg.fastMux);
 }
 
 async function api(url, body) {
@@ -163,6 +167,34 @@ async function checkEnv() {
     badge.className = 'env bad';
     badge.textContent = '服务连接失败';
   }
+}
+
+// ---------- 版本号与更新提示 ----------
+async function checkVersion() {
+  try {
+    const v = await api('/api/version');
+    $('versionBadge').textContent = 'v' + v.version;
+    $('updateTitle').textContent = `VARC v${v.version} 更新提示（${v.build || '最新'}）`;
+    $('updateNotes').innerHTML = (v.notes || []).map((n) => `<li>${esc(n)}</li>`).join('');
+    if (v.releaseUrl) $('releaseLink').href = v.releaseUrl;
+    const seen = localStorage.getItem('vrc_update_seen');
+    if (seen !== v.version) {
+      $('updateBanner').classList.remove('hidden');
+      $('updateBtn').classList.add('has-new');
+    }
+  } catch (_) {}
+}
+
+// ---------- 最近完成输出（供后处理工具自动取用） ----------
+function latestOutput() {
+  const list = state.jobs || [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const j = list[i];
+    for (const it of (j.items || []).slice().reverse()) {
+      if (it.output && it.status === 'done') return it.output;
+    }
+  }
+  return '';
 }
 
 // ---------- BGM 曲库 ----------
@@ -322,6 +354,8 @@ function readCfg() {
   c.audioCopy = $('audioMode').value === 'copy';
   c.lossless = $('lossless').checked;
   c.fast = $('fastMode').checked;
+  c.autoAlign = $('autoAlign').checked;
+  c.fastMux = $('fastMux').checked;
   c.outDir = $('outDir').value.trim();
   c.vocalOnly = $('vocalOnly').checked;
   c.bgmMode = state.cfg.bgmMode;
@@ -450,6 +484,7 @@ function startPolling() {
 async function refreshJobs() {
   try {
     const d = await api('/api/jobs');
+    state.jobs = d.jobs;
     renderJobs(d.jobs);
     const anyActive = d.jobs.some((j) => j.status === 'running' || j.status === 'queued');
     if (!anyActive && pollTimer) {
@@ -472,7 +507,7 @@ function renderJobs(jobs) {
     if (it.status === 'done') return 100;
     if (it.status === 'error' || it.status === 'cancelled') return null;
     if (it.parallel && it.status === 'running') {
-      if (it.stage && it.stage.includes('封装')) return Math.max(95, Math.min(99, Number(it.progress) || 95));
+      if (it.stage && it.stage.includes('封装')) return Math.max(90, Math.min(99, Number(it.progress) || 90));
       return Math.max(0, Math.min(99, Math.max(Number(it.sepProgress) || 0, Number(it.videoProgress) || 0)));
     }
     if (it.stage && it.stage.includes('分离')) return Math.max(0, Math.min(99, Number(it.sepProgress) || 0));
@@ -523,12 +558,37 @@ function renderJobs(jobs) {
       if (it.status === 'error') {
         detail = `<div class="res-detail" style="color:var(--err)">${esc(it.error)}</div>`;
       } else if (it.status === 'done') {
+        let extra = '';
+        if (it.alignInfo) {
+          const a = it.alignInfo;
+          extra += `<div class="res-detail">音画检测：固定偏移 ${a.detectedOffsetMs > 0 ? '+' : ''}${a.detectedOffsetMs || 0}ms` +
+            ` · 渐进漂移 ${a.detectedDriftMsPerHour > 0 ? '+' : ''}${a.detectedDriftMsPerHour || 0}ms/小时` +
+            ` · 置信度 ${Math.round((a.confidence || 0) * 100)}%（有效锚点 ${a.usable || 0}）` +
+            ` · 已应用校正 ${a.appliedDelayMs || 0}ms / tempo ${(a.tempo || 1).toFixed(6)}</div>`;
+        }
+        if (it.splitOutputs && it.splitOutputs.length) {
+          extra += `<div class="res-detail">平分结果：${it.splitOutputs.length} 份，位于 <code>${esc(it.output)}</code></div>`;
+        }
+        if (it.aiMeta) {
+          const m = it.aiMeta;
+          extra += `<div class="res-detail">标题：<b>${esc(m.title)}</b>${m.source && m.source !== 'local' ? ` · 来源 ${esc(m.source)}` : ''}</div>` +
+            `<div class="res-detail">封面：<code>${esc(m.coverFile)}</code>${m.apiError ? `（${esc(m.apiError)}）` : ''}</div>` +
+            `<div class="res-actions"><a class="res-cover" href="/api/thumbnail?path=${encodeURIComponent(m.coverFile)}" target="_blank"><img src="/api/thumbnail?path=${encodeURIComponent(m.coverFile)}" alt="AI 封面" onerror="this.parentElement.classList.add('no-cover')"></a></div>`;
+        }
+        const hasFileOutput = /\.(mp4|mov|mkv|avi|webm|m4v|flv|wmv|ts)$/i.test(it.output || '');
+        const toolBtns = hasFileOutput
+          ? `<button type="button" class="res-btn" data-tool="align" data-tool-path="${esc(it.output)}">一键对齐音频</button>` +
+            `<button type="button" class="res-btn" data-tool="split" data-tool-path="${esc(it.output)}">平分切割</button>` +
+            `<button type="button" class="res-btn" data-tool="ai" data-tool-path="${esc(it.output)}">封面与标题</button>`
+          : '';
         detail = `<div class="res-detail">源：<code>${esc(it.path)}</code></div>` +
           `<div class="res-detail">输出：<code>${esc(it.output)}</code></div>` +
           (it.bgm ? `<div class="res-detail">BGM：${esc(it.bgm)}${it.beatSync ? ` · 卡点对齐 ${it.beatSync.srcBpm}→${it.beatSync.bpm} BPM（${it.beatSync.cuts} 个切点）` : ''}</div>` : '') +
+          extra +
           `<div class="res-actions">` +
           `<button type="button" class="res-btn primary" data-open="${esc(it.output)}">打开所在文件夹</button>` +
           `<button type="button" class="res-btn" data-copy="${esc(it.output)}">复制路径</button>` +
+          toolBtns +
           `</div>`;
       }
       const isDone = it.status === 'done';
@@ -720,8 +780,76 @@ function bindDragDrop() {
   });
 }
 
+// ---------- 后处理工具 ----------
+async function loadAiConfig() {
+  try {
+    const c = await api('/api/ai-config');
+    $('aiBaseUrl').value = c.baseUrl || '';
+    $('aiTextModel').value = c.textModel || 'gpt-4o-mini';
+    $('aiImageModel').value = c.imageModel || '';
+    if (c.hasKey) $('aiApiKey').placeholder = 'API Key 已保存在本机（留空保持不变）';
+  } catch (_) {}
+}
+function runTool(kind, presetPath) {
+  const map = { align: '/api/align-audio', split: '/api/split-equal', ai: '/api/ai-meta' };
+  const inputId = { align: 'alignPath', split: 'splitPath', ai: 'aiMetaPath' };
+  const path = presetPath || $(inputId[kind]).value.trim() || latestOutput();
+  if (!path) {
+    alert('请先选择视频，或完成一次转换以自动获取最近输出');
+    return;
+  }
+  $(inputId[kind]).value = path;
+  const body = { path };
+  const c = readCfg();
+  if (kind === 'split') {
+    body.parts = Number($('splitParts').value) || 4;
+    body.mode = $('splitMode').value;
+    body.encoder = c.encoder; body.fast = c.fast; body.crf = c.crf;
+  } else if (kind === 'ai') {
+    body.channel = c.channel;
+    body.ai = {
+      baseUrl: $('aiBaseUrl').value.trim(),
+      apiKey: $('aiApiKey').value.trim(),
+      textModel: $('aiTextModel').value.trim(),
+      imageModel: $('aiImageModel').value.trim(),
+    };
+  }
+  api(map[kind], body).then(() => {
+    setDropStatus('已加入队列，可在「转换进度与结果」查看实时进度', true);
+    startPolling();
+  }).catch((e) => alert('提交失败：' + e.message));
+}
+
 // ---------- 事件绑定 ----------
 function bindEvents() {
+  $('updateBtn').onclick = () => {
+    const b = $('updateBanner');
+    b.classList.toggle('hidden');
+    if (!b.classList.contains('hidden')) $('updateBtn').classList.remove('has-new');
+  };
+  $('dismissUpdate').onclick = () => {
+    $('updateBanner').classList.add('hidden');
+    $('updateBtn').classList.remove('has-new');
+    try { const v = $('versionBadge').textContent.replace(/^v/, ''); localStorage.setItem('vrc_update_seen', v); } catch (_) {}
+  };
+  $('alignAudioBtn').onclick = () => runTool('align');
+  $('splitBtn').onclick = () => runTool('split');
+  $('aiMetaBtn').onclick = () => runTool('ai');
+  $('pickAlignRecent').onclick = () => { $('alignPath').value = latestOutput(); };
+  $('pickSplitRecent').onclick = () => { $('splitPath').value = latestOutput(); };
+  $('pickAiRecent').onclick = () => { $('aiMetaPath').value = latestOutput(); };
+  $('saveAiCfg').onclick = () => {
+    api('/api/ai-config', {
+      baseUrl: $('aiBaseUrl').value.trim(),
+      apiKey: $('aiApiKey').value.trim(),
+      textModel: $('aiTextModel').value.trim() || 'gpt-4o-mini',
+      imageModel: $('aiImageModel').value.trim(),
+    }).then(() => {
+      $('aiApiKey').value = '';
+      $('aiApiKey').placeholder = 'API Key 已保存在本机（留空保持不变）';
+      setDropStatus('AI 接口配置已保存到本机', false);
+    }).catch((e) => alert('保存失败：' + e.message));
+  };
   $('goDir').onclick = () => loadDir($('dirInput').value.trim());
   $('dirInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadDir($('dirInput').value.trim()); });
   $('upDir').onclick = () => {
@@ -839,7 +967,7 @@ function bindEvents() {
   document.querySelectorAll('.color-row .chip').forEach((b) => {
     b.onclick = () => { $('fillColor').value = b.dataset.color; $('fillColorHex').value = b.dataset.color; updatePreview(); };
   });
-  ['blurRange', 'dimRange', 'fxRange', 'fyRange', 'crfRange', 'customRatio', 'customW', 'customH', 'encoder', 'preset', 'maxRate', 'audioMode', 'outDir', 'bgmVolume', 'avOffset', 'vocalOnly', 'lossless', 'fastMode', 'channelFormatSync', 'bgmBeatSync']
+  ['blurRange', 'dimRange', 'fxRange', 'fyRange', 'crfRange', 'customRatio', 'customW', 'customH', 'encoder', 'preset', 'maxRate', 'audioMode', 'outDir', 'bgmVolume', 'avOffset', 'vocalOnly', 'lossless', 'fastMode', 'autoAlign', 'fastMux', 'channelFormatSync', 'bgmBeatSync']
     .forEach((id) => { $(id).addEventListener('input', updatePreview); $(id).addEventListener('change', updatePreview); });
   $('channelSelect').addEventListener('change', () => {
     const ch = state.channels[$('channelSelect').value];
@@ -888,6 +1016,8 @@ function bindEvents() {
   };
 
   $('jobsList').addEventListener('click', (e) => {
+    const tool = e.target.closest('[data-tool]');
+    if (tool) { runTool(tool.dataset.tool, tool.dataset.toolPath); return; }
     const cancel = e.target.closest('[data-cancel]');
     if (cancel) { api('/api/cancel', { jobId: cancel.dataset.cancel }).then(refreshJobs); return; }
     const open = e.target.closest('[data-open]');
@@ -912,6 +1042,8 @@ applyCfg(savedCfg);
 bindEvents();
 bindDragDrop();
 checkEnv();
+checkVersion();
+loadAiConfig();
 loadBgm(savedCfg && savedCfg.bgmId);
 let lastDir = '';
 try { lastDir = localStorage.getItem(DIR_KEY) || ''; } catch (_) {}

@@ -23,6 +23,17 @@ let CUDA_OK = false;
 let NVENC_OK = false;
 const THUMB_DIR = path.join(os.tmpdir(), 'varc-thumbs');
 const LOG_FILE = path.join(HOME, '.varc', 'varc.log');
+const AI_CONFIG_FILE = path.join(HOME, '.varc', 'ai-config.json');
+const APP_VERSION = '1.0.8';
+const APP_BUILD = '2026-12-26';
+const UPDATE_NOTES = [
+  '新增「一键对齐音频」：从零完整解码，用画面运动与音频瞬态多点互相关自动检测并校正音画偏移与渐进漂移',
+  '默认启用音画自动对齐：规范化音视频时间基准与单调音频 PTS，消除起始偏移与时间戳异常',
+  '混流封装增加阶段计时与进度日志，新增可选「快速封装（跳过 moov 重排）」',
+  '新增按份数平分切割（精确等时长 / 快速关键帧两种模式）',
+  '新增 AI / 第三方中转 API 生成封面与标题，支持本地关键帧封面回退',
+  '页面顶部新增版本号与更新提示',
+];
 const SEP_CHUNK_SEC = Math.max(30, Math.min(600, Number(process.env.VARC_SEP_CHUNK) || 120));
 // 同机 GPU 人声分离只跑 1 个 worker：GTX 1050 Ti 4GB 显存 + 12GB 内存下多开只会争抢资源
 const SEP_CONCURRENCY = 1;
@@ -561,7 +572,8 @@ function buildFilter(cfg, srcW, srcH, tw, th) {
 }
 
 function avOffsetMs(cfg) {
-  return Math.max(-1000, Math.min(1000, Math.round(Number(cfg.avOffsetMs) || 0)));
+  // 允许更大范围的一键对齐校正（±10s），手动滑块仍为 ±1000ms
+  return Math.max(-10000, Math.min(10000, Math.round(Number(cfg.avOffsetMs) || 0)));
 }
 
 // 音画同步微调：正值延后声音，负值提前声音；0 时保持直通
@@ -574,6 +586,12 @@ function audioSyncPart(label, cfg, dur) {
     return `${label}atrim=start=${(Math.abs(ms) / 1000).toFixed(3)},atrim=0:${dur.toFixed(2)},asetpts=PTS-STARTPTS[aout]`;
   }
   return `${label}anull[aout]`;
+}
+
+// 默认自动对齐：逐采样重建严格单调递增的音频 PTS，不增删采样、不改变时长。
+// 合并/拼接类素材的音频常存在非单调 DTS 或重复时间戳，播放器越往后越容易累积错位。
+function audioTimeBase(label, cfg) {
+  return cfg.autoAlign === false ? `${label}asetpts=PTS-STARTPTS` : `${label}asetpts=N/SR/TB`;
 }
 
 function buildArgs(cfg, input, output, probe, audioOpts = {}, opts = {}) {
@@ -616,9 +634,12 @@ function buildArgs(cfg, input, output, probe, audioOpts = {}, opts = {}) {
     if (f.complex) parts.push(f.complex);
     else parts.push(`[0:v]${f.vf}[v]`);
     const dur = Math.max(1, Number(probe.duration) || 60);
-    // 分离出的人声轨从 0 开始；源文件原声轨保留其原始起始 PTS，避免改变源音画相对关系
-    const baseRaw = vocalsIdx ? `[${vocalsIdx}:a]asetpts=PTS-STARTPTS` : '[0:a]';
-    parts.push(`${baseRaw}[base]`);
+    // 默认自动对齐：重建严格单调音频 PTS，并保留源音频起始偏移，避免改变源音画相对关系
+    const aStart = vocalsIdx ? 0 : (Number(probe.audioStart) || 0);
+    const ptsExpr = cfg.autoAlign === false ? 'PTS-STARTPTS'
+      : (aStart > 0.0001 ? `N/SR/TB+${aStart.toFixed(6)}/TB` : 'N/SR/TB');
+    const baseRaw = vocalsIdx ? `[${vocalsIdx}:a]` : '[0:a]';
+    parts.push(`${baseRaw}asetpts=${ptsExpr}[base]`);
     const baseA = '[base]';
     if (bgmIdx) {
       // gainDb 将不同来源的曲目统一到接近的响度，避免部分 CC0 音频本身过轻导致几乎听不见
@@ -657,7 +678,8 @@ function buildArgs(cfg, input, output, probe, audioOpts = {}, opts = {}) {
   if (audioChain) args.push('-c:a', 'aac', '-b:a', '128k');
   else if (cfg.audioCopy !== false) args.push('-c:a', 'copy');
   else args.push('-c:a', 'aac', '-b:a', '128k');
-  args.push('-movflags', '+faststart', '-metadata:s:v:0', 'rotate=0');
+  if (!cfg.fastMux) args.push('-movflags', '+faststart');
+  args.push('-metadata:s:v:0', 'rotate=0');
   args.push('-progress', 'pipe:1', '-nostats', output);
   const labels = [f.label];
   if (lossless) labels.push('原画质无损');
@@ -707,9 +729,12 @@ function buildMuxArgs(cfg, videoTemp, audioOpts, probe, output) {
   if (bgmFile) { bgmIdx = idx++; args.push('-stream_loop', '-1', '-i', bgmFile); }
   const parts = [];
   const dur = Math.max(1, Number(probe.duration) || 60);
-  // 人声轨起始 PTS 归零，不增删采样，避免与视频轨产生前置静音偏移
+  // 默认自动对齐：重建严格单调音频 PTS，不增删采样；分离人声从 0 开始，源原声保留起始偏移
+  const aStart = vocalsIdx ? 0 : (Number(probe.audioStart) || 0);
+  const ptsExpr = cfg.autoAlign === false ? 'PTS-STARTPTS'
+    : (aStart > 0.0001 ? `N/SR/TB+${aStart.toFixed(6)}/TB` : 'N/SR/TB');
   const baseRaw = vocalsIdx ? `[${vocalsIdx}:a]` : '[0:a]';
-  parts.push(`${baseRaw}asetpts=PTS-STARTPTS[base]`);
+  parts.push(`${baseRaw}asetpts=${ptsExpr}[base]`);
   const baseA = '[base]';
   if (bgmIdx) {
     const vol = Math.max(-40, Math.min(0, Number(cfg.bgmVolume ?? -10)));
@@ -731,8 +756,11 @@ function buildMuxArgs(cfg, videoTemp, audioOpts, probe, output) {
   parts.push(audioSyncPart('[a]', cfg, dur));
   args.push('-filter_complex', parts.join(';'), '-map', '0:v:0', '-map', '[aout]');
   args.push('-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k');
-  args.push('-map_metadata', '-1', '-map_chapters', '-1', '-movflags', '+faststart',
-    '-metadata:s:v:0', 'rotate=0');
+  args.push('-map_metadata', '-1', '-map_chapters', '-1');
+  // +faststart 在写完后会再次搬移 moov atom，对数 GB 文件可能额外耗时数分钟；
+  // 用户可勾选「快速封装」跳过，适合本地播放或后续再处理
+  if (!cfg.fastMux) args.push('-movflags', '+faststart');
+  args.push('-metadata:s:v:0', 'rotate=0');
   args.push('-t', dur.toFixed(2));
   args.push('-progress', 'pipe:1', '-nostats', output);
   return args;
@@ -865,6 +893,13 @@ function resolveBgm(cfg, name, duration) {
 }
 
 function runJob(job) {
+  if (job.kind === 'align') return runAlignJob(job);
+  if (job.kind === 'split') return runSplitJob(job);
+  if (job.kind === 'ai-meta') return runAiMetaJob(job);
+  return runConvertJob(job);
+}
+
+function runConvertJob(job) {
   return new Promise((resolve) => {
     const item = job.items[job.index];
     job.status = 'running';
@@ -977,20 +1012,29 @@ function runJob(job) {
       }
 
       if (parallel) {
+        const muxStart = Date.now();
         item.stage = '混流封装…';
-        item.progress = 95;
+        item.progress = 90;
         const muxArgs = buildMuxArgs(job.cfg, videoTemp, audioOpts, probe, out);
         item.command = `${FFMPEG} ${muxArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
         job.currentCommand = item.command;
-        logLine(`[${job.id}] 混流封装（视频流直接复制）：${item.target} -> ${out}`);
+        logLine(`[${job.id}] 混流封装（视频流直接复制${job.cfg.fastMux ? '，快速封装跳过 faststart' : '，含 faststart 重排'}）：${item.target} -> ${out}`);
+        let lastMuxLog = 0;
         const r = await runFfmpeg(muxArgs, (sec, isEnd) => {
           item.progress = isEnd ? 100 : (probe.duration > 0
-            ? Math.max(95, Math.min(99, Math.round(sec / probe.duration * 100))) : 95);
+            ? Math.max(90, Math.min(99, 90 + Math.round(sec / probe.duration * 9))) : 90);
+          if (item.progress >= lastMuxLog + 2) {
+            lastMuxLog = item.progress;
+            logLine(`[${job.id}] 混流封装 ${item.progress}%`);
+          }
         }, (c) => { job.child = c; });
         job.child = null;
         if (r.code !== 0 || !fs.existsSync(out)) {
           throw new Error('混流封装失败：' + (r.stderr.trim() || `ffmpeg 退出码 ${r.code}`).slice(-400));
         }
+        const muxStat = fs.statSync(out);
+        logLine(`[${job.id}] 混流封装完成，耗时 ${((Date.now() - muxStart) / 1000).toFixed(1)}s` +
+          `（${(muxStat.size / 1048576).toFixed(1)} MB，${job.cfg.fastMux ? '未做 faststart' : '已做 faststart'}）`);
       } else {
         const finalArgs = buildArgs(job.cfg, item.path, out, probe, audioOpts).args;
         item.command = `${FFMPEG} ${finalArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
@@ -1053,6 +1097,400 @@ function finishItem(job, resolve) {
   }
 }
 
+function siblingOutput(input, suffix, ext) {
+  let dir = path.dirname(input);
+  try { if (!fs.statSync(dir).isDirectory()) dir = DEFAULT_OUT_DIR; } catch (_) { dir = DEFAULT_OUT_DIR; }
+  const base = path.basename(input, path.extname(input));
+  let n = 1, out;
+  do {
+    out = path.join(dir, `${base}_${suffix}${n === 1 ? '' : '_' + n}${ext}`);
+    n++;
+  } while (fs.existsSync(out));
+  return out;
+}
+
+// ---------- 一键对齐音频 ----------
+function runAlignDetect(input, onProgress, onChild) {
+  return new Promise((resolve, reject) => {
+    const worker = path.join(ROOT, 'scripts', 'align_audio.py');
+    if (!fs.existsSync(worker)) return reject(new Error('缺少音画对齐检测模块 scripts/align_audio.py'));
+    const args = [worker, '--video', input, '--ffmpeg', FFMPEG, '--progress'];
+    const child = spawn(PYTHON, args, { windowsHide: true });
+    if (onChild) onChild(child);
+    let outBuf = '', allOut = '', errBuf = '';
+    child.stdout.on('data', (d) => {
+      const s = d.toString();
+      allOut += s;
+      if (allOut.length > 200000) allOut = allOut.slice(-200000);
+      outBuf += s;
+      const lines = outBuf.split(/\r?\n/);
+      outBuf = lines.pop() || '';
+      for (const raw of lines) {
+        const m = /^VARC_ALIGN\|(\d+)\|(\d+)/.exec(raw.trim());
+        if (m && onProgress) onProgress(Number(m[1]), Number(m[2]));
+      }
+    });
+    child.stderr.on('data', (d) => { errBuf += d.toString(); if (errBuf.length > 8000) errBuf = errBuf.slice(-8000); });
+    child.on('error', (e) => reject(new Error('无法启动对齐检测: ' + e.message)));
+    child.on('close', (code) => {
+      const jsonLine = (outBuf + '\n' + allOut).split(/\r?\n/).reverse().find((s) => s.trim().startsWith('{'));
+      try {
+        if (jsonLine) return resolve(JSON.parse(jsonLine));
+      } catch (_) {}
+      reject(new Error(`音画对齐检测失败（退出码 ${code}）：${(errBuf.trim() || allOut.trim()).slice(-300)}`));
+    });
+  });
+}
+
+function buildAlignArgs(input, output, probe, info) {
+  const dur = Math.max(1, Number(probe.duration) || 60);
+  const offsetMs = Math.round(Number(info.appliedDelayMs) || 0);
+  const tempo = Number(info.tempo) || 1;
+  const chain = ['asetpts=N/SR/TB'];
+  if (Math.abs(tempo - 1) > 0.000001) chain.push(`atempo=${tempo.toFixed(6)}`);
+  if (offsetMs > 0) chain.push(`adelay=${offsetMs}:all=1`);
+  else if (offsetMs < 0) chain.push(`atrim=start=${(Math.abs(offsetMs) / 1000).toFixed(3)},atrim=0:${dur.toFixed(2)},asetpts=N/SR/TB`);
+  const filter = `[0:a]${chain.join(',')}[aout]`;
+  return [
+    '-y', '-hide_banner', '-loglevel', 'error', '-i', input,
+    '-filter_complex', filter, '-map', '0:v:0', '-map', '[aout]',
+    '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
+    '-map_metadata', '-1', '-map_chapters', '-1',
+    '-movflags', '+faststart', '-metadata:s:v:0', 'rotate=0',
+    '-t', dur.toFixed(2), '-progress', 'pipe:1', '-nostats', output,
+  ];
+}
+
+function runAlignJob(job) {
+  return new Promise((resolve) => {
+    const item = job.items[0];
+    job.status = 'running'; job.startedAt = Date.now(); item.status = 'running';
+    logLine(`[${job.id}] 一键对齐音频开始：${item.name}`);
+    (async () => {
+      const probe = await probeOne(item.path);
+      if (probe.error || !probe.hasAudio) throw new Error(probe.error || '该文件没有音频轨');
+      item.stage = '检测音画偏移…'; item.progress = 5;
+      const info = await runAlignDetect(item.path, (done, total) => {
+        item.progress = total ? Math.min(55, 5 + Math.round(done / total * 50)) : 30;
+      }, (c) => { job.child = c; });
+      job.child = null;
+      if (info.error) throw new Error(info.error);
+      const conf = Number(info.confidence) || 0;
+      const offsetMs = Number(info.offsetMs) || 0;
+      const driftMsPerHour = Number(info.driftMsPerHour) || 0;
+      const residualMs = Number(info.residualMs) ?? 9999;
+      // 仅在相关系数与一致性都达标时才自动施加校正，避免弱相关素材被误平移数百毫秒
+      const reliable = conf >= 0.30 && Number(info.usable) >= 4 && residualMs < 500;
+      const appliedDelayMs = reliable && Math.abs(offsetMs) >= 20 ? Math.round(offsetMs) : 0;
+      // lag 随时长增长（正值）表示声音越来越滞后，需要极轻微加速音频追上画面
+      const useTempo = reliable && Math.abs(driftMsPerHour) >= 60;
+      const tempo = useTempo ? Math.max(0.95, Math.min(1.05, 1 + driftMsPerHour / 3600000)) : 1;
+      const summary = {
+        offsetMs: reliable ? offsetMs : 0,
+        detectedOffsetMs: offsetMs,
+        driftMsPerHour: useTempo ? driftMsPerHour : 0,
+        detectedDriftMsPerHour: driftMsPerHour,
+        residualMs,
+        confidence: conf,
+        usable: info.usable,
+        anchors: info.anchors || [],
+        appliedDelayMs, tempo,
+        note: reliable ? (info.note || '') : '检测相关性或一致性不足，未自动施加偏移；可用「音画同步微调」手动校正',
+      };
+      item.alignInfo = summary;
+      logLine(`[${job.id}] 检测结果：固定偏移 ${offsetMs > 0 ? '+' : ''}${offsetMs}ms` +
+        ` · 渐进漂移 ${driftMsPerHour > 0 ? '+' : ''}${driftMsPerHour}ms/小时` +
+        ` · 置信度 ${(conf * 100).toFixed(0)}%（有效锚点 ${info.usable}）` +
+        ` · 应用：音频校正 ${appliedDelayMs}ms，tempo ${tempo.toFixed(6)}`);
+
+      const out = siblingOutput(item.path, '音画对齐', '.mp4');
+      item.output = out;
+      item.stage = '音频校正封装…'; item.progress = 60;
+      const args = buildAlignArgs(item.path, out, probe, summary);
+      item.command = `${FFMPEG} ${args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
+      logLine(`[${job.id}] 对齐输出（视频流直接复制）：${out}`);
+      const r = await runFfmpeg(args, (sec, isEnd) => {
+        item.progress = isEnd ? 100 : Math.min(99, 60 + (probe.duration > 0
+          ? Math.round(sec / probe.duration * 39) : 0));
+      }, (c) => { job.child = c; });
+      job.child = null;
+      if (r.code !== 0 || !fs.existsSync(out)) {
+        throw new Error('对齐封装失败：' + (r.stderr.trim() || `ffmpeg 退出码 ${r.code}`).slice(-400));
+      }
+      item.outSize = fs.statSync(out).size;
+      item.status = 'done'; item.progress = 100; item.stage = '';
+      logLine(`[${job.id}] 一键对齐完成：${out}（${(item.outSize / 1048576).toFixed(1)} MB，` +
+        `总耗时 ${((Date.now() - job.startedAt) / 1000).toFixed(1)}s）`);
+      finishItem(job, resolve);
+    })().catch((e) => {
+      if (job.queueRemoved) { item.status = 'cancelled'; item.error = ''; }
+      else {
+        item.status = 'error'; item.error = e.message || String(e);
+        job.errors.push(item.name + ': ' + item.error);
+      }
+      item.stage = '';
+      logLine(`[${job.id}] 一键对齐失败：${item.name} - ${item.error || '已取消'}`);
+      finishItem(job, resolve);
+    });
+  });
+}
+
+// ---------- 按份数平分切割 ----------
+function runSplitJob(job) {
+  return new Promise((resolve) => {
+    const item = job.items[0];
+    const parts = Math.max(2, Math.min(30, Math.round(Number(job.cfg.parts) || 2)));
+    const mode = job.cfg.splitMode === 'fast' ? 'fast' : 'exact';
+    job.status = 'running'; job.startedAt = Date.now(); item.status = 'running';
+    logLine(`[${job.id}] 平分切割开始：${item.name} · ${parts} 份 · ${mode === 'fast' ? '快速关键帧' : '精确等时长'}`);
+    (async () => {
+      const probe = await probeOne(item.path);
+      if (probe.error) throw new Error(probe.error);
+      const dur = Number(probe.duration) || 0;
+      if (dur < 2) throw new Error('视频时长过短，无法切割');
+      const base = path.basename(item.path, path.extname(item.path));
+      const ext = path.extname(item.path) || '.mp4';
+      const dir = path.join(path.dirname(item.path), `${base}_平分${parts}份`);
+      fs.mkdirSync(dir, { recursive: true });
+      const segDur = dur / parts;
+      const outputs = [];
+      let lastLog = -1;
+
+      if (mode === 'fast') {
+        const times = [];
+        for (let i = 1; i < parts; i++) times.push((segDur * i).toFixed(3));
+        item.stage = '流复制切割…';
+        const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', item.path,
+          '-map', '0', '-c', 'copy', '-f', 'segment',
+          '-segment_times', times.join(','), '-reset_timestamps', '1',
+          path.join(dir, `part_%02d${ext}`), '-progress', 'pipe:1', '-nostats'];
+        item.command = `${FFMPEG} ${args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
+        const r = await runFfmpeg(args, (sec, isEnd) => {
+          item.progress = isEnd ? 100 : Math.min(99, Math.max(0, Math.round(sec / dur * 100)));
+          const p10 = Math.floor(item.progress / 10) * 10;
+          if (p10 >= lastLog + 10) { lastLog = p10; logLine(`[${job.id}] 平分切割 ${p10}%`); }
+        }, (c) => { job.child = c; });
+        job.child = null;
+        if (r.code !== 0) throw new Error('切割失败：' + (r.stderr.trim() || `ffmpeg 退出码 ${r.code}`).slice(-400));
+        for (let i = 1; i <= 60; i++) {
+          const f = path.join(dir, `part_${String(i).padStart(2, '0')}${ext}`);
+          if (fs.existsSync(f)) outputs.push(f);
+        }
+      } else {
+        const enc = job.cfg.encoder === 'h264_nvenc' && NVENC_OK ? 'h264_nvenc' : 'libx264';
+        const encOpts = enc === 'h264_nvenc'
+          ? ['-preset', job.cfg.fast ? 'p1' : 'p4', '-rc', 'vbr', '-cq', String(job.cfg.crf ?? 22), '-b:v', '0']
+          : ['-preset', 'veryfast', '-crf', String(job.cfg.crf ?? 22)];
+        for (let i = 0; i < parts; i++) {
+          if (job.queueRemoved) throw new Error('已取消');
+          const start = segDur * i;
+          const out = path.join(dir, `part_${String(i + 1).padStart(2, '0')}${ext}`);
+          item.stage = `精确切割 ${i + 1}/${parts}…`;
+          const args = ['-y', '-hide_banner', '-loglevel', 'error',
+            '-ss', start.toFixed(3), '-i', item.path, '-t', (segDur + 0.02).toFixed(3),
+            '-map', '0:v:0', '-map', '0:a?', '-c:v', enc, ...encOpts,
+            '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k',
+            '-map_metadata', '-1', '-metadata:s:v:0', 'rotate=0',
+            '-progress', 'pipe:1', '-nostats', out];
+          item.command = `${FFMPEG} ${args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
+          const r = await runFfmpeg(args, (sec) => {
+            const partPct = Math.max(0, Math.min(100, Math.round(sec / segDur * 100)));
+            item.progress = Math.min(99, Math.round((i + partPct / 100) / parts * 100));
+          }, (c) => { job.child = c; });
+          job.child = null;
+          if (r.code !== 0 || !fs.existsSync(out)) {
+            throw new Error(`第 ${i + 1} 份切割失败：` + (r.stderr.trim() || `ffmpeg 退出码 ${r.code}`).slice(-300));
+          }
+          outputs.push(out);
+          logLine(`[${job.id}] 平分切割 ${i + 1}/${parts} 完成：${path.basename(out)}`);
+        }
+      }
+      item.splitOutputs = outputs;
+      item.output = dir;
+      item.outSize = outputs.reduce((a, f) => a + (fs.existsSync(f) ? fs.statSync(f).size : 0), 0);
+      item.status = 'done'; item.progress = 100; item.stage = '';
+      logLine(`[${job.id}] 平分切割完成：${outputs.length} 份 -> ${dir}` +
+        `（总耗时 ${((Date.now() - job.startedAt) / 1000).toFixed(1)}s）`);
+      finishItem(job, resolve);
+    })().catch((e) => {
+      if (job.queueRemoved) { item.status = 'cancelled'; item.error = ''; }
+      else {
+        item.status = 'error'; item.error = e.message || String(e);
+        job.errors.push(item.name + ': ' + item.error);
+      }
+      item.stage = ''; job.child = null;
+      logLine(`[${job.id}] 平分切割失败：${item.name} - ${item.error || '已取消'}`);
+      finishItem(job, resolve);
+    });
+  });
+}
+
+// ---------- AI / 第三方中转 API 封面与标题 ----------
+function loadAiConfig() {
+  try {
+    const c = JSON.parse(fs.readFileSync(AI_CONFIG_FILE, 'utf8'));
+    return c && typeof c === 'object' ? c : {};
+  } catch (_) { return {}; }
+}
+function saveAiConfig(c) {
+  fs.mkdirSync(path.dirname(AI_CONFIG_FILE), { recursive: true });
+  fs.writeFileSync(AI_CONFIG_FILE, JSON.stringify(c, null, 2), 'utf8');
+}
+function grabFrame(ffmpeg, input, at, out) {
+  return new Promise((done) => {
+    const c = spawn(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error',
+      '-ss', String(at), '-i', input, '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '3', out],
+      { windowsHide: true });
+    c.on('error', () => done(false));
+    c.on('close', (code) => done(code === 0 && fs.existsSync(out)));
+  });
+}
+async function aiChat(baseUrl, apiKey, model, messages, timeoutMs = 60000) {
+  const u = baseUrl.replace(/\/+$/, '') + '/chat/completions';
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const r = await fetch(u, {
+      method: 'POST', signal: ctl.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
+      body: JSON.stringify({ model, messages, temperature: 0.7, max_tokens: 600 }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error?.message || `HTTP ${r.status}`);
+    return d.choices?.[0]?.message?.content || '';
+  } finally { clearTimeout(timer); }
+}
+async function aiImage(baseUrl, apiKey, model, prompt, timeoutMs = 120000) {
+  const u = baseUrl.replace(/\/+$/, '') + '/images/generations';
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const r = await fetch(u, {
+      method: 'POST', signal: ctl.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
+      body: JSON.stringify({ model, prompt, n: 1, size: '1024x1024', response_format: 'b64_json' }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error?.message || `HTTP ${r.status}`);
+    const b64 = d.data?.[0]?.b64_json || d.data?.[0]?.url;
+    if (!b64) throw new Error('接口未返回图片');
+    return b64.startsWith('http') ? { url: b64 } : { b64 };
+  } finally { clearTimeout(timer); }
+}
+function fallbackCover(ffmpeg, input, title, out) {
+  return new Promise((done) => {
+    const safe = String(title || '').replace(/[\\/:*?"<>|%]/g, ' ').slice(0, 40);
+    const vf = `scale=1280:-2,drawbox=x=0:y=ih-140:w=iw:h=140:color=black@0.65:t=fill,` +
+      `drawtext=text='${safe.replace(/'/g, "\\'")}':fontcolor=white:fontsize=44:x=48:y=h-96:box=0`;
+    const c = spawn(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error',
+      '-ss', '1', '-i', input, '-frames:v', '1', '-vf', vf, '-q:v', '2', out], { windowsHide: true });
+    c.on('error', () => done(false));
+    c.on('close', (code) => done(code === 0 && fs.existsSync(out)));
+  });
+}
+function runAiMetaJob(job) {
+  return new Promise((resolve) => {
+    const item = job.items[0];
+    job.status = 'running'; job.startedAt = Date.now(); item.status = 'running';
+    const cfg = Object.assign({}, loadAiConfig(), job.cfg.ai || {});
+    const channel = CHANNELS[job.cfg.channel] || CHANNELS.general;
+    item.stage = '抽取关键帧…'; item.progress = 10;
+    (async () => {
+      const probe = await probeOne(item.path);
+      if (probe.error) throw new Error(probe.error);
+      const dur = Number(probe.duration) || 60;
+      const tmp = path.join(TEMP_ROOT, 'ai-' + Date.now().toString(36));
+      fs.mkdirSync(tmp, { recursive: true });
+      const frames = [];
+      for (const frac of [0.12, 0.45, 0.78]) {
+        const f = path.join(tmp, `frame_${frames.length}.jpg`);
+        if (await grabFrame(FFMPEG, item.path, Math.max(0, dur * frac), f)) {
+          frames.push(f);
+        }
+      }
+      const base = path.basename(item.path, path.extname(item.path));
+      let title = base.replace(/[_-]+/g, ' ').trim();
+      let coverPrompt = `${title}, cinematic video thumbnail, high contrast, sharp subject, no text`;
+      let source = 'local';
+      let apiError = '';
+
+      if (cfg.apiKey && cfg.baseUrl) {
+        item.stage = 'AI 生成标题…'; item.progress = 35;
+        try {
+          const content = [{
+            type: 'text',
+            text: `你是 ${channel.name || '视频'} 平台的内容编辑。根据视频关键帧与文件名，生成：\n` +
+              `1) 一个吸引点击但不夸大的中文标题（不超过 30 字）；\n` +
+              `2) 一句英文封面画面提示词（不含文字，适合生成 16:9 封面）。\n` +
+              `仅返回 JSON：{"title":"...","coverPrompt":"..."}。文件名：${base}`,
+          }];
+          for (const f of frames) {
+            content.push({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + fs.readFileSync(f).toString('base64') } });
+          }
+          const text = await aiChat(cfg.baseUrl, cfg.apiKey, cfg.textModel || 'gpt-4o-mini',
+            [{ role: 'user', content }]);
+          const m = /\{[\s\S]*\}/.exec(text);
+          if (m) {
+            const d = JSON.parse(m[0]);
+            if (d.title) title = String(d.title).trim().slice(0, 60);
+            if (d.coverPrompt) coverPrompt = String(d.coverPrompt).trim();
+          }
+          source = 'ai';
+          logLine(`[${job.id}] AI 标题生成成功：${title}`);
+        } catch (e) { apiError = '标题接口：' + e.message; logLine(`[${job.id}] AI 标题失败：${e.message}`); }
+      } else {
+        apiError = '未配置 API（使用本地关键帧回退）';
+      }
+
+      let coverFile = '';
+      if (cfg.apiKey && cfg.baseUrl && cfg.imageModel && source === 'ai') {
+        item.stage = 'AI 生成封面…'; item.progress = 65;
+        try {
+          const img = await aiImage(cfg.baseUrl, cfg.apiKey, cfg.imageModel, coverPrompt);
+          coverFile = siblingOutput(item.path, 'AI封面', '.png');
+          if (img.b64) fs.writeFileSync(coverFile, Buffer.from(img.b64, 'base64'));
+          else {
+            const r = await fetch(img.url);
+            fs.writeFileSync(coverFile, Buffer.from(await r.arrayBuffer()));
+          }
+          logLine(`[${job.id}] AI 封面生成成功：${coverFile}`);
+        } catch (e) {
+          apiError += (apiError ? '；' : '') + '封面接口：' + e.message;
+          logLine(`[${job.id}] AI 封面失败，改用本地关键帧：${e.message}`);
+        }
+      }
+      if (!coverFile) {
+        coverFile = siblingOutput(item.path, '封面', '.jpg');
+        const ok = await fallbackCover(FFMPEG, item.path, title, coverFile);
+        if (!ok) {
+          const f = frames[0] || path.join(tmp, 'fallback.jpg');
+          if (!fs.existsSync(f)) await grabFrame(FFMPEG, item.path, 0.3, f);
+          fs.copyFileSync(f, coverFile);
+        }
+        source = source === 'ai' ? 'ai-title+local-cover' : 'local';
+      }
+      const titleFile = siblingOutput(item.path, '标题', '.txt');
+      fs.writeFileSync(titleFile, title + '\n', 'utf8');
+      item.aiMeta = { title, coverPrompt, coverFile, titleFile, source, apiError, channel: channel.name };
+      item.output = coverFile;
+      item.status = 'done'; item.progress = 100; item.stage = '';
+      logLine(`[${job.id}] 封面与标题完成：${title} | ${coverFile} | ${titleFile}` +
+        `（总耗时 ${((Date.now() - job.startedAt) / 1000).toFixed(1)}s）`);
+      try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
+      finishItem(job, resolve);
+    })().catch((e) => {
+      if (job.queueRemoved) { item.status = 'cancelled'; item.error = ''; }
+      else {
+        item.status = 'error'; item.error = e.message || String(e);
+        job.errors.push(item.name + ': ' + item.error);
+      }
+      item.stage = ''; job.child = null;
+      logLine(`[${job.id}] 封面与标题失败：${item.name} - ${item.error || '已取消'}`);
+      finishItem(job, resolve);
+    });
+  });
+}
+
 // ---------- HTTP 路由 ----------
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
@@ -1075,8 +1513,88 @@ const server = http.createServer(async (req, res) => {
         gpuEncode: NVENC_OK, cuda: CUDA_OK,
         defaultEncoder: NVENC_OK ? 'h264_nvenc' : 'libx264', python: PYTHON,
         sepRoot: SEP_ROOT, sepChunkSec: SEP_CHUNK_SEC, sepConcurrency: SEP_CONCURRENCY,
-        channels: CHANNELS,
+        channels: CHANNELS, version: APP_VERSION, build: APP_BUILD, updateNotes: UPDATE_NOTES,
       });
+    }
+
+    if (p === '/api/version' && req.method === 'GET') {
+      return json(res, { version: APP_VERSION, build: APP_BUILD, notes: UPDATE_NOTES, releaseUrl: 'https://github.com/kmitwone/VARC/releases' });
+    }
+
+    // 一键对齐音频：对任意本地视频自动检测音画偏移并生成校正版本
+    if (p === '/api/align-audio' && req.method === 'POST') {
+      await runtimeReady;
+      const body = await readBody(req);
+      const src = String(body.path || '').trim();
+      if (!src || !fs.existsSync(src) || !fs.statSync(src).isFile()) {
+        return json(res, { error: '视频文件不存在' }, 400);
+      }
+      const job = {
+        id: 'job_' + (++jobSeq), kind: 'align', sessionId: body.sessionId || '',
+        cfg: {}, items: [{ path: src, name: path.basename(src), status: 'pending', progress: 0 }],
+        index: 0, status: 'queued', errors: [], createdAt: Date.now(),
+      };
+      logLine(`[${job.id}] 一键对齐音频已加入队列：${path.basename(src)}`);
+      pushJob(job);
+      return json(res, { jobId: job.id });
+    }
+
+    // 按份数平分切割
+    if (p === '/api/split-equal' && req.method === 'POST') {
+      await runtimeReady;
+      const body = await readBody(req);
+      const src = String(body.path || '').trim();
+      if (!src || !fs.existsSync(src) || !fs.statSync(src).isFile()) {
+        return json(res, { error: '视频文件不存在' }, 400);
+      }
+      const parts = Math.max(2, Math.min(30, Math.round(Number(body.parts) || 2)));
+      const job = {
+        id: 'job_' + (++jobSeq), kind: 'split', sessionId: body.sessionId || '',
+        cfg: { parts, splitMode: body.mode === 'fast' ? 'fast' : 'exact', encoder: body.encoder, fast: body.fast, crf: body.crf },
+        items: [{ path: src, name: path.basename(src), status: 'pending', progress: 0 }],
+        index: 0, status: 'queued', errors: [], createdAt: Date.now(),
+      };
+      logLine(`[${job.id}] 平分切割已加入队列：${path.basename(src)} · ${parts} 份`);
+      pushJob(job);
+      return json(res, { jobId: job.id });
+    }
+
+    // AI / 第三方中转 API 封面与标题生成
+    if (p === '/api/ai-config' && req.method === 'GET') {
+      const c = loadAiConfig();
+      return json(res, {
+        baseUrl: c.baseUrl || '', textModel: c.textModel || 'gpt-4o-mini',
+        imageModel: c.imageModel || '', hasKey: !!c.apiKey,
+      });
+    }
+    if (p === '/api/ai-config' && req.method === 'POST') {
+      const body = await readBody(req);
+      const cur = loadAiConfig();
+      const next = {
+        baseUrl: String(body.baseUrl || '').trim().replace(/\/+$/, ''),
+        textModel: String(body.textModel || 'gpt-4o-mini').trim(),
+        imageModel: String(body.imageModel || '').trim(),
+        apiKey: body.clearKey ? '' : (body.apiKey ? String(body.apiKey).trim() : (cur.apiKey || '')),
+      };
+      saveAiConfig(next);
+      return json(res, { ok: true, hasKey: !!next.apiKey, baseUrl: next.baseUrl, textModel: next.textModel, imageModel: next.imageModel });
+    }
+    if (p === '/api/ai-meta' && req.method === 'POST') {
+      await runtimeReady;
+      const body = await readBody(req);
+      const src = String(body.path || '').trim();
+      if (!src || !fs.existsSync(src) || !fs.statSync(src).isFile()) {
+        return json(res, { error: '视频文件不存在' }, 400);
+      }
+      const job = {
+        id: 'job_' + (++jobSeq), kind: 'ai-meta', sessionId: body.sessionId || '',
+        cfg: { channel: body.channel || 'general', ai: body.ai || {} },
+        items: [{ path: src, name: path.basename(src), status: 'pending', progress: 0 }],
+        index: 0, status: 'queued', errors: [], createdAt: Date.now(),
+      };
+      logLine(`[${job.id}] 封面与标题生成已加入队列：${path.basename(src)}`);
+      pushJob(job);
+      return json(res, { jobId: job.id });
     }
 
     if (p === '/api/thumbnail' && req.method === 'GET') {
@@ -1412,6 +1930,7 @@ function publicJob(j) {
       output: it.output, size: it.size, outSize: it.outSize, saved: it.saved,
       error: it.error, target: it.target, probe: it.probe, command: it.command,
       bgm: it.bgm, beatSync: it.beatSync,
+      alignInfo: it.alignInfo, splitOutputs: it.splitOutputs, aiMeta: it.aiMeta,
     })),
   };
 }

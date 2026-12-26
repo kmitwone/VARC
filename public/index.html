@@ -15,8 +15,22 @@
       <p>直连本机 FFmpeg · 无上传 · 精确控制码率，告别臃肿导出</p>
     </div>
   </div>
-  <div class="env" id="envBadge">正在检测 FFmpeg…</div>
+  <div class="topbar-right">
+    <span class="version-badge" id="versionBadge" title="当前版本">v1.0.8</span>
+    <button type="button" class="update-btn" id="updateBtn">更新提示</button>
+    <div class="env" id="envBadge">正在检测 FFmpeg…</div>
+  </div>
 </header>
+<div class="update-banner hidden" id="updateBanner">
+  <div class="update-banner-inner">
+    <div class="update-banner-head">
+      <b id="updateTitle">VARC v1.0.8 更新提示</b>
+      <button type="button" class="link-btn" id="dismissUpdate">知道了</button>
+    </div>
+    <ul id="updateNotes"></ul>
+    <a id="releaseLink" href="https://github.com/kmitwone/VARC/releases" target="_blank" rel="noopener">查看全部 Release →</a>
+  </div>
+</div>
 
 <main class="layout">
   <!-- 左：来源 -->
@@ -202,6 +216,14 @@
         <input type="checkbox" id="fastMode">
         <span><b>速度优先（快速档）</b><small>GPU preset p1 + 轻量模糊缩放，画质基本不变、耗时更短；与无损/CRF 可叠加</small></span>
       </label>
+      <label class="check-row compact">
+        <input type="checkbox" id="autoAlign" checked>
+        <span><b>默认自动对齐音画</b><small>重建严格单调音频 PTS 并保留源起始差，不增删采样、零额外耗时；修复合并素材时间戳异常导致的后段累积错位</small></span>
+      </label>
+      <label class="check-row compact">
+        <input type="checkbox" id="fastMux">
+        <span><b>快速封装（跳过 faststart）</b><small>数 GB 文件可省去写完后搬移 moov 的数分钟耗时；本地播放可开启，上传平台建议关闭</small></span>
+      </label>
       <div class="two-col">
         <div>
           <span class="mini-label">视频编码</span>
@@ -313,6 +335,67 @@
   </div>
   <div id="jobsList" class="jobs-list">
     <div class="empty">开始转换后，这里显示实时进度与「源文件 vs 输出」体积对比</div>
+  </div>
+</section>
+
+<section class="panel tools-panel">
+  <div class="panel-head">
+    <span class="step">4</span>
+    <h2>后处理工具</h2>
+    <span class="hint">对任意本地视频或已转换结果直接使用</span>
+  </div>
+  <div class="tool-grid">
+    <div class="tool-card">
+      <h3>一键对齐音频</h3>
+      <p>从零完整解码，用画面运动能量与音频瞬态多点互相关检测固定偏移与渐进漂移，自动校正输出（视频流直接复制，不重编码画面）。</p>
+      <div class="path-row">
+        <input id="alignPath" type="text" placeholder="视频路径（留空自动取最近完成的输出）">
+        <button type="button" class="btn-mini" id="pickAlignRecent">最近输出</button>
+      </div>
+      <button type="button" class="res-btn primary" id="alignAudioBtn">一键对齐音频</button>
+    </div>
+
+    <div class="tool-card">
+      <h3>按份数平分切割</h3>
+      <p>将视频按自定义份数平分，输出到源文件同目录的独立文件夹。</p>
+      <div class="two-col">
+        <div>
+          <span class="mini-label">切割份数（2–30）</span>
+          <input id="splitParts" type="number" min="2" max="30" value="4">
+        </div>
+        <div>
+          <span class="mini-label">切割方式</span>
+          <select id="splitMode">
+            <option value="exact">精确等时长（重编码，推荐）</option>
+            <option value="fast">快速关键帧（流复制，时长近似）</option>
+          </select>
+        </div>
+      </div>
+      <div class="path-row">
+        <input id="splitPath" type="text" placeholder="视频路径（留空自动取最近完成的输出）">
+        <button type="button" class="btn-mini" id="pickSplitRecent">最近输出</button>
+      </div>
+      <button type="button" class="res-btn primary" id="splitBtn">开始平分切割</button>
+    </div>
+
+    <div class="tool-card">
+      <h3>AI / 第三方中转 API 封面与标题</h3>
+      <p>支持 OpenAI 兼容接口（含中转）；未配置 API 时自动使用本地关键帧 + 标题叠字生成封面，保证可用。</p>
+      <div class="ai-config-grid">
+        <input id="aiBaseUrl" type="text" placeholder="API Base URL，如 https://api.openai.com/v1">
+        <input id="aiApiKey" type="password" placeholder="API Key（仅保存在本机 ~/.varc/ai-config.json）">
+        <input id="aiTextModel" type="text" placeholder="标题模型，如 gpt-4o-mini">
+        <input id="aiImageModel" type="text" placeholder="封面模型，如 gpt-image-1（留空则用本地封面）">
+      </div>
+      <div class="path-row">
+        <input id="aiMetaPath" type="text" placeholder="视频路径（留空自动取最近完成的输出）">
+        <button type="button" class="btn-mini" id="pickAiRecent">最近输出</button>
+      </div>
+      <div class="tool-actions">
+        <button type="button" class="btn-mini" id="saveAiCfg">保存 API 配置</button>
+        <button type="button" class="res-btn primary" id="aiMetaBtn">生成封面与标题</button>
+      </div>
+    </div>
   </div>
 </section>
 
