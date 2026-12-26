@@ -628,7 +628,8 @@ function renderJobs(jobs) {
     const elapsed = j.createdAt
       ? (j.finishedAt ? j.finishedAt - j.createdAt : Date.now() - j.createdAt)
       : 0;
-    return `<div class="job-card">
+    const altClass = (jobs.indexOf(j) % 2 === 1) ? ' alt' : '';
+    return `<div class="job-card${altClass} st-${esc(j.status)}">
       <div class="job-head">
         <b>任务 ${esc(j.id)}</b>
         <span class="job-status ${j.status}">${statusText}</span>
@@ -786,6 +787,48 @@ function bindDragDrop() {
 }
 
 // ---------- 后处理工具 ----------
+// GitHub 开源清单（mnfst/awesome-free-llm-apis 等）收录的免费 Token 通道预设
+const AI_PRESETS = {
+  agnes: {
+    baseUrl: 'https://apihub.agnes-ai.com/v1', textModel: 'agnes-2.0-flash', imageModel: 'agnes-image-2.1-flash',
+    note: 'Agnes AI：邮箱注册即可免费获取 Key，文本与图片均长期免费（20 RPM）；填好 Key 后点「保存 API 配置」。',
+  },
+  openrouter: {
+    baseUrl: 'https://openrouter.ai/api/v1', textModel: 'openrouter/free', imageModel: '',
+    note: 'OpenRouter：注册后创建 Key，自动路由免费模型池（20 RPM / 50 RPD）；封面继续走内置免 Key 或本地关键帧。',
+  },
+  groq: {
+    baseUrl: 'https://api.groq.com/openai/v1', textModel: 'openai/gpt-oss-20b', imageModel: '',
+    note: 'Groq：免绑卡注册建 Key，免费层 10 RPM / 100 RPD；仅文本，封面继续走内置免 Key 或本地关键帧。',
+  },
+  zhipu: {
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4', textModel: 'glm-4.7-flash', imageModel: '',
+    note: '智谱 Z AI：免卡免实名，GLM-4.7-Flash 永久免费（限 1 并发），国内直连；仅文本。',
+  },
+  modelscope: {
+    baseUrl: 'https://api-inference.modelscope.cn/v1', textModel: 'Qwen/Qwen3.5-27B', imageModel: '',
+    note: '魔搭 ModelScope：需绑定已实名阿里云账号，每日约 250 次免费调用，国内直连；仅文本。',
+  },
+  free: {
+    baseUrl: '', textModel: '', imageModel: '',
+    note: '已恢复内置免 Key 自动通道：Kilo Code → OVHcloud → LLM7 → Pollinations，封面自动等待限流冷却。',
+  },
+};
+function applyAiPreset(name) {
+  const p = AI_PRESETS[name];
+  if (!p) return;
+  $('aiBaseUrl').value = p.baseUrl;
+  $('aiTextModel').value = p.textModel;
+  $('aiImageModel').value = p.imageModel;
+  if (name === 'free') $('aiApiKey').value = '';
+  $('aiPresetNote').textContent = p.note;
+  document.querySelectorAll('.ai-preset').forEach((b) => b.classList.toggle('active', b.dataset.preset === name));
+  if (name === 'free') {
+    api('/api/ai-config', { baseUrl: '', textModel: '', imageModel: '', clearKey: true })
+      .then(() => { $('aiApiKey').placeholder = 'API Key（仅保存在本机 ~/.varc/ai-config.json）'; })
+      .catch(() => {});
+  }
+}
 async function loadAiConfig() {
   try {
     const c = await api('/api/ai-config');
@@ -793,6 +836,12 @@ async function loadAiConfig() {
     $('aiTextModel').value = c.textModel || 'gpt-4o-mini';
     $('aiImageModel').value = c.imageModel || '';
     if (c.hasKey) $('aiApiKey').placeholder = 'API Key 已保存在本机（留空保持不变）';
+    if (!c.baseUrl) {
+      document.querySelectorAll('.ai-preset').forEach((b) => b.classList.toggle('active', b.dataset.preset === 'free'));
+    } else {
+      const hit = Object.entries(AI_PRESETS).find(([, p]) => p.baseUrl && p.baseUrl === c.baseUrl);
+      if (hit) document.querySelectorAll('.ai-preset').forEach((b) => b.classList.toggle('active', b.dataset.preset === hit[0]));
+    }
   } catch (_) {}
 }
 function runTool(kind, presetPath) {
@@ -812,12 +861,12 @@ function runTool(kind, presetPath) {
     body.encoder = c.encoder; body.fast = c.fast; body.crf = c.crf;
   } else if (kind === 'ai') {
     body.channel = c.channel;
-    body.ai = {
-      baseUrl: $('aiBaseUrl').value.trim(),
-      apiKey: $('aiApiKey').value.trim(),
-      textModel: $('aiTextModel').value.trim(),
-      imageModel: $('aiImageModel').value.trim(),
-    };
+    // 仅传非空字段，避免界面留空覆盖本机已保存的自定义 API Key
+    body.ai = {};
+    for (const [k, id] of Object.entries({ baseUrl: 'aiBaseUrl', apiKey: 'aiApiKey', textModel: 'aiTextModel', imageModel: 'aiImageModel' })) {
+      const v = $(id).value.trim();
+      if (v) body.ai[k] = v;
+    }
   }
   api(map[kind], body).then(() => {
     setDropStatus('已独立启动，可与转换或其他工具同时运行；在「转换进度与结果」查看实时进度', true);
@@ -855,6 +904,9 @@ function bindEvents() {
       setDropStatus('AI 接口配置已保存到本机', false);
     }).catch((e) => alert('保存失败：' + e.message));
   };
+  document.querySelectorAll('.ai-preset').forEach((b) => {
+    b.onclick = () => applyAiPreset(b.dataset.preset);
+  });
   $('goDir').onclick = () => loadDir($('dirInput').value.trim());
   $('dirInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadDir($('dirInput').value.trim()); });
   $('upDir').onclick = () => {

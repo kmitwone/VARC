@@ -24,13 +24,13 @@ let NVENC_OK = false;
 const THUMB_DIR = path.join(os.tmpdir(), 'varc-thumbs');
 const LOG_FILE = path.join(HOME, '.varc', 'varc.log');
 const AI_CONFIG_FILE = path.join(HOME, '.varc', 'ai-config.json');
-const APP_VERSION = '1.0.9';
+const APP_VERSION = '1.0.10';
 const APP_BUILD = '2026-12-26';
 const UPDATE_NOTES = [
-  '彻底修复长片「画面比声音快、越往后越差」：音频解码与 AI 人声分离均按源 PTS 播放时钟重建单调采样流，消除合并/拼接素材时间戳压缩导致的渐进滞后（实测 1 小时片从 +7.6s/小时降为 0）',
-  '第 4 步后处理工具区与上方步骤宽度、边距、居中方式统一对齐',
-  '一键对齐音频 / 平分切割 / AI 封面标题改为各自独立通道，可彼此并发运行、互不排队阻塞',
-  '内置免费 AI 通道（Pollinations 免 Key 直接生成标题与 16:9 封面），仍可填入自定义 OpenAI 兼容 API 覆盖，网络不可用时自动回退本地关键帧封面',
+  '免费 AI 升级为 GitHub 开源清单收录的多免 Key 通道自动故障转移（Kilo Code → OVHcloud → LLM7 → Pollinations），不再依赖单一接口；封面自动等待 45 秒免费限流冷却并支持本机 SD WebUI，始终可用本地关键帧兜底',
+  '新增 GitHub 免费 Token 通道一键预设（Agnes AI / OpenRouter / Groq / 智谱 GLM / 魔搭 ModelScope），填入免费邮箱或 GitHub 登录得到的 Key 即可使用',
+  '任务卡片交替背景色 + 状态色左边框，多个任务之间一眼区分',
+  '修复已保存的自定义 AI Key 在界面留空时被空值覆盖的问题',
 ];
 const SEP_CHUNK_SEC = Math.max(30, Math.min(600, Number(process.env.VARC_SEP_CHUNK) || 120));
 // 同机 GPU 人声分离只跑 1 个 worker：GTX 1050 Ti 4GB 显存 + 12GB 内存下多开只会争抢资源
@@ -1362,36 +1362,109 @@ function grabFrame(ffmpeg, input, at, out) {
     c.on('close', (code) => done(code === 0 && fs.existsSync(out)));
   });
 }
-// 内置免费 AI 通道（Pollinations 匿名免 Key）：文本与图像均免登录、免密钥
-const FREE_AI_TEXT_URL = 'https://text.pollinations.ai/openai';
+// 内置免费 AI 通道：文本采用 GitHub 开源清单（mnfst/awesome-free-llm-apis）收录的免 Key 免费推理端点，
+// 按优先级自动故障转移（Kilo Code → OVHcloud → LLM7 → Pollinations）；
+// 封面采用 Pollinations 免 Key 出图（自动等待 45s 限流冷却）→ 本机 SD WebUI（如已启动）→ 本地关键帧兜底。
+const FREE_TEXT_PROVIDERS = [
+  { name: 'Kilo Code', url: 'https://api.kilo.ai/api/gateway/chat/completions', model: 'kilo-auto/free' },
+  { name: 'OVHcloud', url: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model: 'gpt-oss-20b' },
+  { name: 'LLM7', url: 'https://api.llm7.io/v1/chat/completions', model: 'gpt-oss:20b' },
+  { name: 'Pollinations', url: 'https://text.pollinations.ai/openai', model: 'openai' },
+];
 const FREE_AI_IMAGE_URL = 'https://image.pollinations.ai/prompt/';
+let freeTextCursor = 0;
+let lastFreeTextProvider = '';
+let lastFreeImageProvider = '';
+let freeImageCooldownUntil = 0;
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function freeAiChat(messages, timeoutMs = 60000) {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), timeoutMs);
-  try {
-    const r = await fetch(FREE_AI_TEXT_URL, {
-      method: 'POST', signal: ctl.signal,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'openai', messages, stream: false }),
-    });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error?.message || `HTTP ${r.status}`);
-    return d.choices?.[0]?.message?.content || '';
-  } finally { clearTimeout(timer); }
+  const errs = [];
+  for (let i = 0; i < FREE_TEXT_PROVIDERS.length; i++) {
+    const idx = (freeTextCursor + i) % FREE_TEXT_PROVIDERS.length;
+    const p = FREE_TEXT_PROVIDERS[idx];
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const r = await fetch(p.url, {
+        method: 'POST', signal: ctl.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: p.model, messages, stream: false }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error?.message || `HTTP ${r.status}`);
+      const text = d.choices?.[0]?.message?.content || '';
+      if (!text) throw new Error('返回内容为空');
+      freeTextCursor = idx;
+      lastFreeTextProvider = p.name;
+      return text;
+    } catch (e) {
+      errs.push(`${p.name}: ${e.message}`);
+    } finally { clearTimeout(timer); }
+  }
+  throw new Error('免费文本通道全部失败：' + errs.join('；'));
+}
+function isImageBuffer(buf) {
+  if (!buf || buf.length < 1000) return false;
+  return (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) ||
+    (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) ||
+    (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP');
 }
 async function freeAiImage(prompt, timeoutMs = 120000) {
-  const seed = Math.floor(Math.random() * 1000000);
-  const u = FREE_AI_IMAGE_URL + encodeURIComponent(prompt) +
-    `?width=1280&height=720&model=flux&seed=${seed}&nologo=true`;
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), timeoutMs);
-  try {
-    const r = await fetch(u, { signal: ctl.signal });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (buf.length < 1000) throw new Error('返回图片为空');
-    return buf;
-  } finally { clearTimeout(timer); }
+  const errs = [];
+  // 1) Pollinations 匿名免 Key：免费层限 1 张 / 45 秒，按返回提示等待冷却后自动重试
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const waitMs = freeImageCooldownUntil - Date.now();
+    if (waitMs > 0) await delay(Math.min(waitMs, 50000));
+    const seed = Math.floor(Math.random() * 1000000);
+    const u = FREE_AI_IMAGE_URL + encodeURIComponent(prompt) +
+      `?width=1280&height=720&model=flux&seed=${seed}&nologo=true`;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const r = await fetch(u, { signal: ctl.signal });
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (!r.ok) {
+        let msg = `HTTP ${r.status}`;
+        try {
+          const j = JSON.parse(buf.toString('utf8'));
+          const detail = j.error?.message || j.message || '';
+          const m = /Retry after (\d+)s/i.exec(detail);
+          if (m) freeImageCooldownUntil = Date.now() + Number(m[1]) * 1000 + 1000;
+          if (detail) msg += ' ' + detail;
+        } catch (_) {}
+        throw new Error(msg);
+      }
+      if (!isImageBuffer(buf)) throw new Error('返回内容不是有效图片');
+      lastFreeImageProvider = 'Pollinations';
+      return buf;
+    } catch (e) {
+      errs.push('Pollinations: ' + e.message);
+    } finally { clearTimeout(timer); }
+  }
+  // 2) 本机 Stable Diffusion WebUI（启动参数需带 --api，完全离线免费）
+  for (const base of ['http://127.0.0.1:7860', 'http://127.0.0.1:7680']) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20000);
+    try {
+      const r = await fetch(base + '/sdapi/v1/txt2img', {
+        method: 'POST', signal: ctl.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt, steps: 20, width: 768, height: 432, cfg_scale: 7 }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      const b64 = d.images?.[0];
+      if (!b64) throw new Error('未返回图片');
+      const buf = Buffer.from(b64, 'base64');
+      if (!isImageBuffer(buf)) throw new Error('返回内容不是有效图片');
+      lastFreeImageProvider = '本地 SD WebUI';
+      return buf;
+    } catch (e) {
+      errs.push('本地 SD WebUI: ' + e.message);
+    } finally { clearTimeout(timer); }
+  }
+  throw new Error('免费封面通道全部失败：' + errs.join('；'));
 }
 
 async function aiChat(baseUrl, apiKey, model, messages, timeoutMs = 60000) {
@@ -1441,7 +1514,8 @@ function runAiMetaJob(job) {
   return new Promise((resolve) => {
     const item = job.items[0];
     job.status = 'running'; job.startedAt = Date.now(); item.status = 'running';
-    const cfg = Object.assign({}, loadAiConfig(), job.cfg.ai || {});
+    const override = Object.fromEntries(Object.entries(job.cfg.ai || {}).filter(([, v]) => v !== '' && v !== null && v !== undefined));
+    const cfg = Object.assign({}, loadAiConfig(), override);
     const channel = CHANNELS[job.cfg.channel] || CHANNELS.general;
     item.stage = '抽取关键帧…'; item.progress = 10;
     (async () => {
@@ -1506,7 +1580,7 @@ function runAiMetaJob(job) {
             if (d.coverPrompt) coverPrompt = String(d.coverPrompt).trim().replace(/,?\s*(with\s+)?(bold\s+)?title text overlay/gi, '');
           }
           source = 'free-ai';
-          logLine(`[${job.id}] 内置免费 AI 标题生成成功：${title}`);
+          logLine(`[${job.id}] 内置免费 AI 标题生成成功（${lastFreeTextProvider}）：${title}`);
         } catch (e) {
           apiError = '免费标题接口：' + e.message;
           logLine(`[${job.id}] 内置免费 AI 标题失败，改用本地标题：${e.message}`);
@@ -1520,7 +1594,7 @@ function runAiMetaJob(job) {
           const buf = await freeAiImage(coverPrompt + ', cinematic, high contrast, no text, no logo');
           coverFile = siblingOutput(item.path, 'AI封面', '.jpg');
           fs.writeFileSync(coverFile, buf);
-          logLine(`[${job.id}] 内置免费 AI 封面生成成功：${coverFile}`);
+          logLine(`[${job.id}] 内置免费 AI 封面生成成功（${lastFreeImageProvider}）：${coverFile}`);
         } catch (e) {
           apiError += (apiError ? '；' : '') + '免费封面接口：' + e.message;
           logLine(`[${job.id}] 内置免费 AI 封面失败，改用本地关键帧：${e.message}`);

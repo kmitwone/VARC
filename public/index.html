@@ -379,9 +379,18 @@
 
     <div class="tool-card">
       <h3>AI 封面与标题 <span class="free-tag">内置免费 · 免 Key</span></h3>
-      <p>无需填写任何 API Key：直接点「免费生成标题与封面」，自动生成中文标题与 16:9 封面。网络不可用时自动回退本地关键帧封面。</p>
+      <p>无需填写任何 API Key：内置 GitHub 开源清单收录的多条免 Key 通道自动故障转移（Kilo Code / OVHcloud / LLM7 / Pollinations），生成中文标题与 16:9 封面；封面遇免费限流自动等待冷却，网络不可用时回退本地关键帧封面。</p>
       <details class="advanced-fold">
-        <summary>可选：改用自定义 OpenAI 兼容 API</summary>
+        <summary>可选：GitHub 免费 Token 通道 / 自定义 OpenAI 兼容 API</summary>
+        <div class="ai-presets" id="aiPresets">
+          <button type="button" class="ai-preset" data-preset="agnes">Agnes AI（文本+图片免费）</button>
+          <button type="button" class="ai-preset" data-preset="openrouter">OpenRouter（免费模型）</button>
+          <button type="button" class="ai-preset" data-preset="groq">Groq（免费层）</button>
+          <button type="button" class="ai-preset" data-preset="zhipu">智谱 GLM-Flash</button>
+          <button type="button" class="ai-preset" data-preset="modelscope">魔搭 ModelScope</button>
+          <button type="button" class="ai-preset" data-preset="free">恢复免 Key 自动通道</button>
+        </div>
+        <div class="ai-preset-note" id="aiPresetNote">以上预设来自 GitHub 免费 API 清单，免费 Key 在对应官网用邮箱或 GitHub 账号免费获取；留空 Base URL 则使用内置免 Key 自动通道。Key 仅保存在本机。</div>
         <div class="ai-config-grid">
           <input id="aiBaseUrl" type="text" placeholder="自定义 API Base URL，留空则用内置免费通道">
           <input id="aiApiKey" type="password" placeholder="API Key（仅保存在本机 ~/.varc/ai-config.json）">
