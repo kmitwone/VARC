@@ -19,9 +19,9 @@ const state = {
     fill: 'black', color: '#1f2937', blur: 45, dim: -0.10,
     focusX: 0.5, focusY: 0.5,
     encoder: 'h264_nvenc', preset: 'medium', crf: 22, maxRate: 0,
-    audioCopy: true, outDir: '', lossless: false,
+    audioCopy: true, outDir: '', lossless: false, fast: false,
     vocalOnly: false, bgmMode: 'none', bgmId: '', bgmVolume: -10,
-    bgmBeatSync: true,
+    bgmBeatSync: true, avOffsetMs: 0,
   },
   channels: {},
   selected: [],
@@ -73,10 +73,13 @@ function applyCfg(c) {
   put('maxRate', state.cfg.maxRate);
   put('audioMode', state.cfg.audioCopy === false ? 'aac' : 'copy');
   put('outDir', state.cfg.outDir);
+  put('avOffset', state.cfg.avOffsetMs || 0);
+  updateAvOffsetText(state.cfg.avOffsetMs || 0);
   put('bgmVolume', state.cfg.bgmVolume ?? -10);
   check('bgmBeatSync', state.cfg.bgmBeatSync !== false);
   check('vocalOnly', state.cfg.vocalOnly);
   check('lossless', state.cfg.lossless);
+  check('fastMode', state.cfg.fast);
 }
 
 async function api(url, body) {
@@ -318,6 +321,7 @@ function readCfg() {
   c.maxRate = Number($('maxRate').value) || 0;
   c.audioCopy = $('audioMode').value === 'copy';
   c.lossless = $('lossless').checked;
+  c.fast = $('fastMode').checked;
   c.outDir = $('outDir').value.trim();
   c.vocalOnly = $('vocalOnly').checked;
   c.bgmMode = state.cfg.bgmMode;
@@ -326,7 +330,15 @@ function readCfg() {
   c.channel = $('channelSelect').value;
   c.channelFormatSync = $('channelFormatSync').checked;
   c.bgmBeatSync = $('bgmBeatSync').checked;
+  c.avOffsetMs = Number($('avOffset').value) || 0;
   return c;
+}
+
+function updateAvOffsetText(ms) {
+  const el = $('avOffsetVal');
+  if (!el) return;
+  if (!ms) el.textContent = '0 ms（默认对齐）';
+  else el.textContent = `${ms > 0 ? '+' : ''}${ms} ms（声音${ms > 0 ? '延后' : '提前'}）`;
 }
 
 function crfText(v) {
@@ -370,6 +382,7 @@ function updatePreview() {
   $('bgmManualBox').classList.toggle('hidden', c.bgmMode !== 'manual');
   $('bgmBeatRow').classList.toggle('hidden', c.bgmMode === 'none');
   $('bgmVolVal').textContent = `${c.bgmVolume} dB`;
+  updateAvOffsetText(c.avOffsetMs);
   const chInfo = state.channels[c.channel] || {};
   $('channelHint').textContent = chInfo.hint || '按视频内容与时长自动匹配';
   if (c.bgmMode !== 'none') updateAutoBgm();
@@ -458,6 +471,10 @@ function renderJobs(jobs) {
   const itemPct = (it) => {
     if (it.status === 'done') return 100;
     if (it.status === 'error' || it.status === 'cancelled') return null;
+    if (it.parallel && it.status === 'running') {
+      if (it.stage && it.stage.includes('封装')) return Math.max(95, Math.min(99, Number(it.progress) || 95));
+      return Math.max(0, Math.min(99, Math.max(Number(it.sepProgress) || 0, Number(it.videoProgress) || 0)));
+    }
     if (it.stage && it.stage.includes('分离')) return Math.max(0, Math.min(99, Number(it.sepProgress) || 0));
     return Math.max(0, Math.min(99, Number(it.progress) || 0));
   };
@@ -466,9 +483,7 @@ function renderJobs(jobs) {
     if (!list.length) return 0;
     const sum = list.reduce((a, it) => {
       if (it.status === 'done' || it.status === 'error' || it.status === 'cancelled') return a + 100;
-      if (it.stage && it.stage.includes('分离')) return a + (Number(it.sepProgress) || 0) * 0.65;
-      if (it.sepProgress) return a + 65 + (Number(it.progress) || 0) * 0.35;
-      return a + (Number(it.progress) || 0);
+      return a + (itemPct(it) || 0);
     }, 0);
     return Math.min(100, Math.round(sum / list.length));
   };
@@ -478,16 +493,24 @@ function renderJobs(jobs) {
     const totalPct = jobPct(j);
     const items = j.items.map((it) => {
       const pct = itemPct(it);
-      const isSep = it.status === 'running' && it.stage && it.stage.includes('分离');
+      const isSep = it.status === 'running' && it.stage && it.stage.includes('分离') && !it.parallel;
+      const isParallel = it.status === 'running' && it.parallel && it.stage && it.stage.includes('并行');
+      const isMux = it.status === 'running' && it.stage && it.stage.includes('封装');
       const encTag = it.encoder ? ` · ${it.encoder}` : '';
-      const stageTitle = isSep
-        ? 'AI 人声分离（阶段 1 / 2）'
-        : (it.status === 'running' ? `画幅转换与编码（阶段 2 / 2${encTag}）`
-          : (it.status === 'done' ? `已完成${encTag}`
-            : (['pending', 'queued'].includes(it.status) ? '排队等待中' : '')));
-      const runningLabel = isSep
-        ? `${it.stage} ${pct}%`
-        : `${it.progress || 0}%`;
+      const stageTitle = isParallel
+        ? `AI 分离 + 画幅编码（并行${encTag}）`
+        : isMux
+          ? '混流封装（视频流直接复制）'
+          : isSep
+            ? 'AI 人声分离（阶段 1 / 2）'
+            : (it.status === 'running' ? `画幅转换与编码（阶段 2 / 2${encTag}）`
+              : (it.status === 'done' ? `已完成${encTag}`
+                : (['pending', 'queued'].includes(it.status) ? '排队等待中' : '')));
+      const runningLabel = isParallel
+        ? `分离 ${it.sepProgress || 0}% · 编码 ${it.videoProgress || 0}%`
+        : isSep
+          ? `${it.stage} ${pct}%`
+          : `${it.progress || 0}%`;
       const badge = { pending: '等待中', queued: '等待中', running: runningLabel, done: '完成', error: '失败', cancelled: '已取消' }[it.status] || it.status;
       let sizeLine = '';
       if (it.status === 'done') {
@@ -513,13 +536,14 @@ function renderJobs(jobs) {
       const coverHtml = thumbUrl
         ? `<a class="res-cover" href="${thumbUrl}" target="_blank" title="点击查看视频封面"><img src="${thumbUrl}" alt="视频封面" loading="lazy" onerror="this.parentElement.classList.add('no-cover')"></a>`
         : '';
-      const progressBox = pct !== null ? `<div class="progress-box ${isSep ? 'sep' : ''} ${isDone ? 'finished' : ''}">
+      const progressBox = pct !== null ? `<div class="progress-box ${isSep || isParallel ? 'sep' : ''} ${isDone ? 'finished' : ''}">
         <div class="progress-head">
           <span class="progress-stage">${stageTitle}</span>
           <span class="progress-pct">${pct}<small>%</small></span>
         </div>
         <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-        ${isSep ? '<div class="progress-note">AI 人声分离采用流式分块（单 GPU worker，按块实时上报进度），内存占用与视频长度无关；分离完成后自动进入画幅转换。</div>' : ''}
+        ${isParallel ? '<div class="progress-note">人声分离与纯视频编码并行运行，完成后直接复制视频流做快速混流封装；主进度取两条分支的较大值。</div>'
+          : isSep ? '<div class="progress-note">AI 人声分离采用流式分块（单 GPU worker，按块实时上报进度），内存占用与视频长度无关；分离完成后自动进入画幅转换。</div>' : ''}
       </div>` : '';
       return `<div class="result-item ${coverHtml ? 'has-cover' : ''}">
         ${coverHtml}
@@ -815,7 +839,7 @@ function bindEvents() {
   document.querySelectorAll('.color-row .chip').forEach((b) => {
     b.onclick = () => { $('fillColor').value = b.dataset.color; $('fillColorHex').value = b.dataset.color; updatePreview(); };
   });
-  ['blurRange', 'dimRange', 'fxRange', 'fyRange', 'crfRange', 'customRatio', 'customW', 'customH', 'encoder', 'preset', 'maxRate', 'audioMode', 'outDir', 'bgmVolume', 'vocalOnly', 'lossless', 'channelFormatSync', 'bgmBeatSync']
+  ['blurRange', 'dimRange', 'fxRange', 'fyRange', 'crfRange', 'customRatio', 'customW', 'customH', 'encoder', 'preset', 'maxRate', 'audioMode', 'outDir', 'bgmVolume', 'avOffset', 'vocalOnly', 'lossless', 'fastMode', 'channelFormatSync', 'bgmBeatSync']
     .forEach((id) => { $(id).addEventListener('input', updatePreview); $(id).addEventListener('change', updatePreview); });
   $('channelSelect').addEventListener('change', () => {
     const ch = state.channels[$('channelSelect').value];

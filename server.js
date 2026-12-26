@@ -533,10 +533,11 @@ function buildFilter(cfg, srcW, srcH, tw, th) {
     const sh = even(Math.max(16, Math.round(th / 10)));
     const sigma = +(0.6 + blurLevel * 7).toFixed(2);
     const dimPart = Math.abs(dim) > 0.001 ? `,eq=brightness=${dim}` : '';
+    const bgUp = cfg.fast ? 'bilinear' : 'bicubic';
     return {
       complex: [
         `[0:v]split=2[bg][fg]`,
-        `[bg]scale=${sw}:${sh}:force_original_aspect_ratio=increase:flags=bilinear,crop=${sw}:${sh},gblur=sigma=${sigma},scale=${tw}:${th}:flags=bicubic${dimPart}[bgblur]`,
+        `[bg]scale=${sw}:${sh}:force_original_aspect_ratio=increase:flags=bilinear,crop=${sw}:${sh},gblur=sigma=${sigma},scale=${tw}:${th}:flags=${bgUp}${dimPart}[bgblur]`,
         `[fg]scale=${tw}:${th}:force_original_aspect_ratio=decrease:flags=lanczos[fgscaled]`,
         `[bgblur][fgscaled]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[v]`,
       ].join(';'),
@@ -557,32 +558,51 @@ function buildFilter(cfg, srcW, srcH, tw, th) {
   };
 }
 
-function buildArgs(cfg, input, output, probe, audioOpts = {}) {
+function avOffsetMs(cfg) {
+  return Math.max(-1000, Math.min(1000, Math.round(Number(cfg.avOffsetMs) || 0)));
+}
+
+// 音画同步微调：正值延后声音，负值提前声音；0 时保持直通
+function audioSyncPart(label, cfg, dur) {
+  const ms = avOffsetMs(cfg);
+  if (ms > 0) {
+    return `${label}adelay=${ms}:all=1[aout]`;
+  }
+  if (ms < 0) {
+    return `${label}atrim=start=${(Math.abs(ms) / 1000).toFixed(3)},atrim=0:${dur.toFixed(2)},asetpts=PTS-STARTPTS[aout]`;
+  }
+  return `${label}anull[aout]`;
+}
+
+function buildArgs(cfg, input, output, probe, audioOpts = {}, opts = {}) {
   const { tw, th } = resolveTargetSize(cfg, probe.width, probe.height);
   const f = buildFilter(cfg, probe.width, probe.height, tw, th);
   const enc = cfg.encoder === 'h264_nvenc' && NVENC_OK ? 'h264_nvenc' : 'libx264';
   const crf = Math.max(0, Math.min(51, Number(cfg.crf ?? 22)));
   const lossless = !!cfg.lossless;
+  const fast = !!cfg.fast;
   let encOpts;
   if (enc === 'h264_nvenc') {
+    const nvPreset = fast ? 'p1' : 'p4';
     encOpts = lossless
-      ? ['-preset', 'p4', '-rc', 'vbr', '-qp', '0', '-b:v', '0']
-      : ['-preset', 'p4', '-rc', 'vbr', '-cq', String(crf), '-b:v', '0'];
+      ? ['-preset', nvPreset, '-rc', 'vbr', '-qp', '0', '-b:v', '0']
+      : ['-preset', nvPreset, '-rc', 'vbr', '-cq', String(crf), '-b:v', '0'];
   } else {
-    encOpts = ['-preset', cfg.preset || 'medium', '-crf', String(lossless ? 0 : crf)];
+    encOpts = ['-preset', fast ? 'veryfast' : (cfg.preset || 'medium'),
+      '-crf', String(lossless ? 0 : crf)];
   }
   if (!lossless && Number(cfg.maxRate) > 0) {
     const kbps = Number(cfg.maxRate);
     encOpts.push('-maxrate', `${kbps}k`, '-bufsize', `${Math.round(kbps * 1.5)}k`);
   }
 
-  const vocalsFile = audioOpts.vocalsFile || '';
-  const bgmFile = audioOpts.bgmFile || '';
+  const vocalsFile = opts.videoOnly ? '' : (audioOpts.vocalsFile || '');
+  const bgmFile = opts.videoOnly ? '' : (audioOpts.bgmFile || '');
   const extraInputs = [];
   let vocalsIdx = 0, bgmIdx = 0;
   if (vocalsFile) { vocalsIdx = 1 + extraInputs.length; extraInputs.push({ file: vocalsFile, loop: false }); }
   if (bgmFile) { bgmIdx = 1 + extraInputs.length; extraInputs.push({ file: bgmFile, loop: true }); }
-  const audioChain = !!(vocalsFile || bgmFile);
+  const audioChain = !!(vocalsFile || bgmFile || avOffsetMs(cfg) !== 0);
 
   const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', input];
   for (const x of extraInputs) {
@@ -593,7 +613,11 @@ function buildArgs(cfg, input, output, probe, audioOpts = {}) {
     const parts = [];
     if (f.complex) parts.push(f.complex);
     else parts.push(`[0:v]${f.vf}[v]`);
-    const baseA = vocalsIdx ? `[${vocalsIdx}:a]` : '[0:a]';
+    const dur = Math.max(1, Number(probe.duration) || 60);
+    // 显式把人声/原声轨的起始 PTS 归零，不增删采样，避免 amix 按时间戳补齐时引入前置静音
+    const baseRaw = vocalsIdx ? `[${vocalsIdx}:a]` : '[0:a]';
+    parts.push(`${baseRaw}asetpts=PTS-STARTPTS[base]`);
+    const baseA = '[base]';
     if (bgmIdx) {
       // gainDb 将不同来源的曲目统一到接近的响度，避免部分 CC0 音频本身过轻导致几乎听不见
       const vol = Math.max(-40, Math.min(0, Number(cfg.bgmVolume ?? -10)));
@@ -601,7 +625,6 @@ function buildArgs(cfg, input, output, probe, audioOpts = {}) {
       const totalVol = +(gain + vol).toFixed(1);
       const tempo = Math.max(0.8, Math.min(1.25, Number(audioOpts.bgmTempo) || 1));
       const cueOffset = Math.max(0, Number(audioOpts.bgmCueOffset) || 0);
-      const dur = Math.max(1, Number(probe.duration) || 60);
       const chain = [`[${bgmIdx}:a]volume=${totalVol}dB`];
       if (Math.abs(tempo - 1) > 0.001) chain.push(`atempo=${tempo.toFixed(3)}`);
       if (cueOffset > 0.001) chain.push(`atrim=start=${cueOffset.toFixed(3)}`);
@@ -614,16 +637,19 @@ function buildArgs(cfg, input, output, probe, audioOpts = {}) {
       } else {
         parts.push('[bg]anull[a]');
       }
-    } else if (vocalsIdx) {
+    } else {
       parts.push(`${baseA}anull[a]`);
     }
-    args.push('-filter_complex', parts.join(';'), '-map', '[v]', '-map', '[a]');
+    parts.push(audioSyncPart('[a]', cfg, dur));
+    args.push('-filter_complex', parts.join(';'), '-map', '[v]', '-map', '[aout]');
   } else if (f.complex) {
     args.push('-filter_complex', f.complex, '-map', '[v]');
   } else {
     args.push('-vf', f.vf, '-map', '0:v:0');
   }
-  if (!audioChain) args.push('-map', '0:a?');
+  if (opts.videoOnly) {
+    args.push('-an', '-fps_mode', 'passthrough');
+  } else if (!audioChain) args.push('-map', '0:a?');
   args.push('-map_metadata', '-1', '-map_chapters', '-1');
   args.push('-c:v', enc, ...encOpts, '-pix_fmt', 'yuv420p');
   if (audioChain) args.push('-c:a', 'aac', '-b:a', '128k');
@@ -663,6 +689,71 @@ function uniqueOutput(input, tw, th, label, outDir) {
   return out;
 }
 
+// 并行方案：视频轨已编码为临时无声视频，这里只混音并无损封装视频流
+function buildMuxArgs(cfg, videoTemp, audioOpts, probe, output) {
+  const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', videoTemp];
+  const vocalsFile = audioOpts.vocalsFile || '';
+  const bgmFile = audioOpts.bgmFile || '';
+  let idx = 1;
+  let vocalsIdx = 0, bgmIdx = 0;
+  if (vocalsFile) { vocalsIdx = idx++; args.push('-i', vocalsFile); }
+  if (bgmFile) { bgmIdx = idx++; args.push('-stream_loop', '-1', '-i', bgmFile); }
+  const parts = [];
+  const dur = Math.max(1, Number(probe.duration) || 60);
+  // 人声轨起始 PTS 归零，不增删采样，避免与视频轨产生前置静音偏移
+  const baseRaw = vocalsIdx ? `[${vocalsIdx}:a]` : '[0:a]';
+  parts.push(`${baseRaw}asetpts=PTS-STARTPTS[base]`);
+  const baseA = '[base]';
+  if (bgmIdx) {
+    const vol = Math.max(-40, Math.min(0, Number(cfg.bgmVolume ?? -10)));
+    const gain = Math.max(-18, Math.min(18, Number(audioOpts.bgmGainDb) || 0));
+    const totalVol = +(gain + vol).toFixed(1);
+    const tempo = Math.max(0.8, Math.min(1.25, Number(audioOpts.bgmTempo) || 1));
+    const cueOffset = Math.max(0, Number(audioOpts.bgmCueOffset) || 0);
+    const chain = [`[${bgmIdx}:a]volume=${totalVol}dB`];
+    if (Math.abs(tempo - 1) > 0.001) chain.push(`atempo=${tempo.toFixed(3)}`);
+    if (cueOffset > 0.001) chain.push(`atrim=start=${cueOffset.toFixed(3)}`);
+    chain.push(`atrim=0:${dur.toFixed(2)}`, 'asetpts=PTS-STARTPTS',
+      'afade=t=in:st=0:d=0.6',
+      `afade=t=out:st=${Math.max(0, dur - 1.2).toFixed(2)}:d=1.2[bg]`);
+    parts.push(chain.join(','));
+    parts.push(`${baseA}[bg]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]`);
+  } else {
+    parts.push(`${baseA}anull[a]`);
+  }
+  parts.push(audioSyncPart('[a]', cfg, dur));
+  args.push('-filter_complex', parts.join(';'), '-map', '0:v:0', '-map', '[aout]');
+  args.push('-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k');
+  args.push('-map_metadata', '-1', '-map_chapters', '-1', '-movflags', '+faststart',
+    '-metadata:s:v:0', 'rotate=0');
+  args.push('-t', dur.toFixed(2));
+  args.push('-progress', 'pipe:1', '-nostats', output);
+  return args;
+}
+
+function runFfmpeg(args, onProgress, onChild) {
+  return new Promise((resolve) => {
+    const child = spawn(FFMPEG, args, { windowsHide: true });
+    if (onChild) onChild(child);
+    let stderr = '';
+    child.stderr.on('data', (d) => { stderr += d.toString(); if (stderr.length > 20000) stderr = stderr.slice(-20000); });
+    child.stdout.on('data', (d) => {
+      if (!onProgress) return;
+      for (const line of d.toString().split(/\r?\n/)) {
+        const mu = /^out_time_us=(\d+)/.exec(line);
+        const mm = /^out_time_ms=(\d+)/.exec(line);
+        if (mu || mm) {
+          const micros = mu ? Number(mu[1]) : Number(mm[1]);
+          onProgress(micros / 1e6, false);
+        }
+        if (line === 'progress=end') onProgress(0, true);
+      }
+    });
+    child.on('error', (e) => resolve({ code: -1, stderr: '无法启动 ffmpeg: ' + e.message }));
+    child.on('close', (code) => resolve({ code, stderr }));
+  });
+}
+
 // ---------- 任务队列 ----------
 const jobs = new Map();
 let jobSeq = 0;
@@ -686,13 +777,13 @@ function drain() {
   });
 }
 
-function separateVocals(input, onProgress, onChild, duration) {
+function separateVocals(input, onProgress, onChild, duration, existingDir) {
   return new Promise((resolve, reject) => {
     const worker = path.join(ROOT, 'scripts', 'sep_worker.py');
     if (!fs.existsSync(worker)) {
       return reject(new Error('缺少人声分离模块 scripts/sep_worker.py'));
     }
-    const sepDir = path.join(SEP_ROOT, 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+    const sepDir = existingDir || path.join(SEP_ROOT, 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
     fs.mkdirSync(sepDir, { recursive: true });
     const logFile = path.join(sepDir, 'demucs.log');
     const vocalsFile = path.join(sepDir, 'vocals.wav');
@@ -797,23 +888,69 @@ function runJob(job) {
         (job.cfg.bgmBeatSync === undefined ? ch.beatSync : !!job.cfg.bgmBeatSync);
       // CPU 镜头切点检测与 GPU 人声分离并行，避免串行叠加耗时
       const cuePromise = wantBeat ? detectCuePoints(item.path) : null;
-      if (job.cfg.vocalOnly) {
-        item.stage = 'AI 分离人声…';
+
+      item.encoder = job.cfg.encoder === 'h264_nvenc' && NVENC_OK ? 'GPU/NVENC' : 'CPU/libx264';
+      const built = buildArgs(job.cfg, item.path, '', probe, audioOpts);
+      const out = uniqueOutput(item.path, built.tw, built.th, built.label, job.cfg.outDir || '');
+      item.output = out;
+      item.target = `${built.tw}x${built.th}`;
+      item.bgm = bgmPicked ? bgmPicked.track.title : '';
+
+      // 方案 A：需要去 BGM 时，AI 人声分离与「纯视频编码」并行；两者完成后再快速混流封装
+      const parallel = !!job.cfg.vocalOnly;
+      let batchDir = null;
+      let videoTemp = '';
+      if (parallel) {
+        batchDir = path.join(SEP_ROOT, 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+        fs.mkdirSync(batchDir, { recursive: true });
+        item.sepDir = batchDir;
+        videoTemp = path.join(batchDir, 'video_only.mp4');
+        item.parallel = true;
         item.sepProgress = 0;
-        let lastSepLog = -10;
-        const sep = await separateVocals(item.path, (p) => {
-          item.sepProgress = p;
-          if (p !== lastSepLog && (p >= lastSepLog + 10 || p === 99)) {
-            lastSepLog = p;
-            logLine(`[${job.id}] AI 人声分离（${CUDA_OK ? 'GPU' : 'CPU'}） ${p}%`);
-          }
-        }, (c) => { job.sepChild = c; }, probe.duration);
-        job.sepChild = null;
-        audioOpts.vocalsFile = sep.vocalsFile;
-        item.sepDir = sep.sepDir;
-        item.sepProgress = 100;
-        logLine(`[${job.id}] AI 人声分离完成，开始画幅转换`);
+        item.videoProgress = 0;
+        item.stage = 'AI 分离人声 + 画幅编码（并行）…';
+        logLine(`[${job.id}] 并行启动：AI 人声分离 + 纯视频编码（${item.encoder}，${item.target}）`);
+      } else {
+        item.stage = '转换中…';
       }
+
+      let lastSepLog = -10;
+      let lastFfLog = -10;
+      const sepPromise = parallel ? separateVocals(item.path, (p) => {
+        item.sepProgress = p;
+        if (p !== lastSepLog && (p >= lastSepLog + 20 || p === 99)) {
+          lastSepLog = p;
+          logLine(`[${job.id}] AI 人声分离（${CUDA_OK ? 'GPU' : 'CPU'}） ${p}%`);
+        }
+      }, (c) => { job.sepChild = c; }, probe.duration, batchDir) : null;
+
+      const videoPromise = parallel ? (async () => {
+        const args = buildArgs(job.cfg, item.path, videoTemp, probe, {}, { videoOnly: true }).args;
+        item.command = `${FFMPEG} ${args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
+        job.currentCommand = item.command;
+        const r = await runFfmpeg(args, (sec, isEnd) => {
+          item.videoProgress = isEnd ? 100 : (probe.duration > 0
+            ? Math.max(0, Math.min(99, Math.round(sec / probe.duration * 100))) : 0);
+          if (item.videoProgress >= lastFfLog + 20) {
+            lastFfLog = item.videoProgress;
+            logLine(`[${job.id}] 纯视频编码 ${item.videoProgress}%`);
+          }
+        }, (c) => { job.videoChild = c; });
+        job.videoChild = null;
+        if (r.code !== 0 || !fs.existsSync(videoTemp)) {
+          throw new Error('纯视频编码失败：' + (r.stderr.trim() || `ffmpeg 退出码 ${r.code}`).slice(-400));
+        }
+        logLine(`[${job.id}] 纯视频编码完成，等待人声分离`);
+      })() : null;
+
+      const [sep] = parallel ? await Promise.all([sepPromise, videoPromise]) : [null];
+      job.sepChild = null;
+      if (parallel) {
+        audioOpts.vocalsFile = sep.vocalsFile;
+        item.sepProgress = 100;
+        logLine(`[${job.id}] 人声分离完成，开始混流封装`);
+      }
+
       if (bgmPicked) {
         audioOpts.bgmFile = bgmPicked.file;
         audioOpts.bgmGainDb = bgmPicked.track.gainDb || 0;
@@ -831,63 +968,48 @@ function runJob(job) {
           }
         }
       }
-      item.encoder = job.cfg.encoder === 'h264_nvenc' && NVENC_OK ? 'GPU/NVENC' : 'CPU/libx264';
-      item.stage = '转换中…';
-      const built = buildArgs(job.cfg, item.path, '', probe, audioOpts);
-      const out = uniqueOutput(item.path, built.tw, built.th, built.label, job.cfg.outDir || '');
-      item.output = out;
-      item.target = `${built.tw}x${built.th}`;
-      item.bgm = bgmPicked ? bgmPicked.track.title : '';
-      const finalArgs = buildArgs(job.cfg, item.path, out, probe, audioOpts).args;
-      item.command = `${FFMPEG} ${finalArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
-      job.currentCommand = item.command;
-      logLine(`[${job.id}] FFmpeg 编码（${item.encoder}）：${item.target} -> ${out}`);
-      let lastFfLog = -10;
 
-      await new Promise((done) => {
-        const child = spawn(FFMPEG, finalArgs, { windowsHide: true });
-        job.child = child;
-        let stderr = '';
-        child.stderr.on('data', (d) => { stderr += d.toString(); if (stderr.length > 20000) stderr = stderr.slice(-20000); });
-        child.stdout.on('data', (d) => {
-          const text = d.toString();
-          for (const line of text.split(/\r?\n/)) {
-            const mu = /^out_time_us=(\d+)/.exec(line);
-            const mm = /^out_time_ms=(\d+)/.exec(line);
-            if ((mu || mm) && probe.duration > 0) {
-              const micros = mu ? Number(mu[1]) : Number(mm[1]);
-              item.progress = Math.max(0, Math.min(99, Math.round((micros / 1e6 / probe.duration) * 100)));
-              if (item.progress >= lastFfLog + 10) {
-                lastFfLog = item.progress;
-                logLine(`[${job.id}] 画幅转换 ${item.progress}%`);
-              }
-            }
-            if (line === 'progress=end') item.progress = 100;
+      if (parallel) {
+        item.stage = '混流封装…';
+        item.progress = 95;
+        const muxArgs = buildMuxArgs(job.cfg, videoTemp, audioOpts, probe, out);
+        item.command = `${FFMPEG} ${muxArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
+        job.currentCommand = item.command;
+        logLine(`[${job.id}] 混流封装（视频流直接复制）：${item.target} -> ${out}`);
+        const r = await runFfmpeg(muxArgs, (sec, isEnd) => {
+          item.progress = isEnd ? 100 : (probe.duration > 0
+            ? Math.max(95, Math.min(99, Math.round(sec / probe.duration * 100))) : 95);
+        }, (c) => { job.child = c; });
+        job.child = null;
+        if (r.code !== 0 || !fs.existsSync(out)) {
+          throw new Error('混流封装失败：' + (r.stderr.trim() || `ffmpeg 退出码 ${r.code}`).slice(-400));
+        }
+      } else {
+        const finalArgs = buildArgs(job.cfg, item.path, out, probe, audioOpts).args;
+        item.command = `${FFMPEG} ${finalArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
+        job.currentCommand = item.command;
+        logLine(`[${job.id}] FFmpeg 编码（${item.encoder}）：${item.target} -> ${out}`);
+        const r = await runFfmpeg(finalArgs, (sec, isEnd) => {
+          item.progress = isEnd ? 100 : (probe.duration > 0
+            ? Math.max(0, Math.min(99, Math.round(sec / probe.duration * 100))) : 0);
+          if (item.progress >= lastFfLog + 10) {
+            lastFfLog = item.progress;
+            logLine(`[${job.id}] 画幅转换 ${item.progress}%`);
           }
-        });
-        child.on('error', (e) => {
-          item.status = 'error'; item.error = '无法启动 ffmpeg: ' + e.message;
-          job.errors.push(item.name + ': ' + item.error);
-          done();
-        });
-        child.on('close', (code) => {
-          job.child = null;
-          if (code === 0 && fs.existsSync(out)) {
-            const outStat = fs.statSync(out);
-            item.status = 'done'; item.progress = 100; item.outSize = outStat.size;
-            item.saved = info.size > 0 ? Math.round((1 - outStat.size / info.size) * 1000) / 10 : 0;
-            logLine(`[${job.id}] 完成：${item.name} -> ${out}（${(outStat.size / 1048576).toFixed(1)} MB，` +
-              `总耗时 ${((Date.now() - job.startedAt) / 1000).toFixed(1)}s）`);
-          } else {
-            item.status = 'error';
-            item.error = (stderr.trim() || `ffmpeg 退出码 ${code}`).slice(-400);
-            job.errors.push(item.name + ': ' + item.error);
-            logLine(`[${job.id}] 转换失败：${item.name} - ${item.error}`);
-          }
-          done();
-        });
-      });
+        }, (c) => { job.child = c; });
+        job.child = null;
+        if (r.code !== 0 || !fs.existsSync(out)) {
+          throw new Error('转换失败：' + (r.stderr.trim() || `ffmpeg 退出码 ${r.code}`).slice(-400));
+        }
+      }
+
       item.stage = '';
+      item.progress = 100;
+      const outStat = fs.statSync(out);
+      item.status = 'done'; item.outSize = outStat.size;
+      item.saved = info.size > 0 ? Math.round((1 - outStat.size / info.size) * 1000) / 10 : 0;
+      logLine(`[${job.id}] 完成：${item.name} -> ${out}（${(outStat.size / 1048576).toFixed(1)} MB，` +
+        `总耗时 ${((Date.now() - job.startedAt) / 1000).toFixed(1)}s）`);
       if (item.sepDir) { try { fs.rmSync(item.sepDir, { recursive: true, force: true }); } catch (_) {} delete item.sepDir; }
       finishItem(job, resolve);
     })().catch((e) => {
@@ -1205,6 +1327,7 @@ const server = http.createServer(async (req, res) => {
         if (!body.sessionId || j.sessionId === body.sessionId) {
           if (j.child) j.child.kill();
           if (j.sepChild) j.sepChild.kill();
+          if (j.videoChild) j.videoChild.kill();
           logLine(`[${j.id}] 清空任务记录`);
           jobs.delete(j.id);
         }
@@ -1218,6 +1341,7 @@ const server = http.createServer(async (req, res) => {
       if (!job) return json(res, { error: '任务不存在' }, 404);
       if (job.child) job.child.kill();
       if (job.sepChild) job.sepChild.kill();
+      if (job.videoChild) job.videoChild.kill();
       job.queueRemoved = true;
       const qi = queue.indexOf(job);
       if (qi >= 0) queue.splice(qi, 1);
@@ -1276,7 +1400,8 @@ function publicJob(j) {
     id: j.id, status: j.status, createdAt: j.createdAt, finishedAt: j.finishedAt,
     errors: j.errors, items: j.items.map((it) => ({
       name: it.name, path: it.path, status: it.status, progress: it.progress,
-      stage: it.stage, sepProgress: it.sepProgress, encoder: it.encoder,
+      stage: it.stage, sepProgress: it.sepProgress, videoProgress: it.videoProgress,
+      parallel: it.parallel, encoder: it.encoder,
       output: it.output, size: it.size, outSize: it.outSize, saved: it.saved,
       error: it.error, target: it.target, probe: it.probe, command: it.command,
       bgm: it.bgm, beatSync: it.beatSync,

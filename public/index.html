@@ -198,6 +198,10 @@
         <input type="checkbox" id="lossless">
         <span><b>原画质不压缩（无损）</b><small>不额外有损压缩，文件会明显变大；改变画幅时仍需画面重采样</small></span>
       </label>
+      <label class="check-row compact">
+        <input type="checkbox" id="fastMode">
+        <span><b>速度优先（快速档）</b><small>GPU preset p1 + 轻量模糊缩放，画质基本不变、耗时更短；与无损/CRF 可叠加</small></span>
+      </label>
       <div class="two-col">
         <div>
           <span class="mini-label">视频编码</span>
@@ -241,6 +245,12 @@
         <input type="checkbox" id="vocalOnly">
         <span><b>去掉背景音乐 BGM，只保留人声</b><small>AI 分离人声（Demucs），处理较慢，适合纯人声或重新配乐</small></span>
       </label>
+
+      <div class="slider-row">
+        <label>音画同步微调 <em id="avOffsetVal">0 ms（默认对齐）</em></label>
+        <input type="range" id="avOffset" min="-1000" max="1000" step="10" value="0">
+        <div class="scale-note"><span>声音提前 -1000ms</span><span>声音延后 +1000ms</span></div>
+      </div>
 
       <div class="bgm-mode-row">
         <span class="mini-label">背景音乐 BGM（内置无版权曲库）</span>
