@@ -16,7 +16,7 @@
     </div>
   </div>
   <div class="topbar-right">
-    <span class="version-badge" id="versionBadge" title="当前版本">v1.0.8</span>
+    <span class="version-badge" id="versionBadge" title="当前版本">v1.0.9</span>
     <button type="button" class="update-btn" id="updateBtn">更新提示</button>
     <div class="env" id="envBadge">正在检测 FFmpeg…</div>
   </div>
@@ -24,7 +24,7 @@
 <div class="update-banner hidden" id="updateBanner">
   <div class="update-banner-inner">
     <div class="update-banner-head">
-      <b id="updateTitle">VARC v1.0.8 更新提示</b>
+      <b id="updateTitle">VARC v1.0.9 更新提示</b>
       <button type="button" class="link-btn" id="dismissUpdate">知道了</button>
     </div>
     <ul id="updateNotes"></ul>
@@ -217,10 +217,6 @@
         <span><b>速度优先（快速档）</b><small>GPU preset p1 + 轻量模糊缩放，画质基本不变、耗时更短；与无损/CRF 可叠加</small></span>
       </label>
       <label class="check-row compact">
-        <input type="checkbox" id="autoAlign" checked>
-        <span><b>默认自动对齐音画</b><small>重建严格单调音频 PTS 并保留源起始差，不增删采样、零额外耗时；修复合并素材时间戳异常导致的后段累积错位</small></span>
-      </label>
-      <label class="check-row compact">
         <input type="checkbox" id="fastMux">
         <span><b>快速封装（跳过 faststart）</b><small>数 GB 文件可省去写完后搬移 moov 的数分钟耗时；本地播放可开启，上传平台建议关闭</small></span>
       </label>
@@ -268,11 +264,14 @@
         <span><b>去掉背景音乐 BGM，只保留人声</b><small>AI 分离人声（Demucs），处理较慢，适合纯人声或重新配乐</small></span>
       </label>
 
-      <div class="slider-row">
-        <label>音画同步微调 <em id="avOffsetVal">0 ms（默认对齐）</em></label>
-        <input type="range" id="avOffset" min="-1000" max="1000" step="10" value="0">
-        <div class="scale-note"><span>声音提前 -1000ms</span><span>声音延后 +1000ms</span></div>
-      </div>
+      <details class="advanced-fold">
+        <summary>高级：手动音画微调 <em id="avOffsetVal">0 ms（已自动对齐）</em></summary>
+        <div class="slider-row">
+          <label>仅在自动对齐后个别播放器仍有偏差时调整 <em id="avOffsetHint">默认 0，无需改动</em></label>
+          <input type="range" id="avOffset" min="-1000" max="1000" step="10" value="0">
+          <div class="scale-note"><span>声音提前 -1000ms</span><span>声音延后 +1000ms</span></div>
+        </div>
+      </details>
 
       <div class="bgm-mode-row">
         <span class="mini-label">背景音乐 BGM（内置无版权曲库）</span>
@@ -379,21 +378,24 @@
     </div>
 
     <div class="tool-card">
-      <h3>AI / 第三方中转 API 封面与标题</h3>
-      <p>支持 OpenAI 兼容接口（含中转）；未配置 API 时自动使用本地关键帧 + 标题叠字生成封面，保证可用。</p>
-      <div class="ai-config-grid">
-        <input id="aiBaseUrl" type="text" placeholder="API Base URL，如 https://api.openai.com/v1">
-        <input id="aiApiKey" type="password" placeholder="API Key（仅保存在本机 ~/.varc/ai-config.json）">
-        <input id="aiTextModel" type="text" placeholder="标题模型，如 gpt-4o-mini">
-        <input id="aiImageModel" type="text" placeholder="封面模型，如 gpt-image-1（留空则用本地封面）">
-      </div>
+      <h3>AI 封面与标题 <span class="free-tag">内置免费 · 免 Key</span></h3>
+      <p>无需填写任何 API Key：直接点「免费生成标题与封面」，自动生成中文标题与 16:9 封面。网络不可用时自动回退本地关键帧封面。</p>
+      <details class="advanced-fold">
+        <summary>可选：改用自定义 OpenAI 兼容 API</summary>
+        <div class="ai-config-grid">
+          <input id="aiBaseUrl" type="text" placeholder="自定义 API Base URL，留空则用内置免费通道">
+          <input id="aiApiKey" type="password" placeholder="API Key（仅保存在本机 ~/.varc/ai-config.json）">
+          <input id="aiTextModel" type="text" placeholder="标题模型，如 gpt-4o-mini">
+          <input id="aiImageModel" type="text" placeholder="封面模型，如 gpt-image-1">
+        </div>
+        <button type="button" class="btn-mini" id="saveAiCfg">保存 API 配置</button>
+      </details>
       <div class="path-row">
         <input id="aiMetaPath" type="text" placeholder="视频路径（留空自动取最近完成的输出）">
         <button type="button" class="btn-mini" id="pickAiRecent">最近输出</button>
       </div>
       <div class="tool-actions">
-        <button type="button" class="btn-mini" id="saveAiCfg">保存 API 配置</button>
-        <button type="button" class="res-btn primary" id="aiMetaBtn">生成封面与标题</button>
+        <button type="button" class="res-btn primary" id="aiMetaBtn">免费生成标题与封面</button>
       </div>
     </div>
   </div>

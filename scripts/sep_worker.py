@@ -49,7 +49,12 @@ def main():
     sep = Separator(model='htdemucs', device=device, shifts=1, progress=False)
     print(f'VARC_SEP|0|0/{total_chunks}|模型已加载({device})', flush=True)
 
+    # 关键：按源音频 PTS 时间轴重建单调采样流，而不是按裸解码顺序读 PCM。
+    # 合并/拼接类素材的音频常存在「包数量×帧长 > PTS 跨度」的时间戳压缩，
+    # 裸解码会多出数秒音频；若直接送去分离，成品声音会相对画面逐段滞后。
+    # aresample=async=1 会按 PTS 增删采样对齐播放时钟，正常素材下为幂等操作。
     cmd = [args.ffmpeg, '-v', 'error', '-i', args.input, '-vn',
+           '-af', 'aresample=async=1:first_pts=0',
            '-ac', str(ch), '-ar', str(sr), '-f', 'f32le', 'pipe:1']
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)

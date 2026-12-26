@@ -82,7 +82,6 @@ function applyCfg(c) {
   check('vocalOnly', state.cfg.vocalOnly);
   check('lossless', state.cfg.lossless);
   check('fastMode', state.cfg.fast);
-  check('autoAlign', state.cfg.autoAlign !== false);
   check('fastMux', state.cfg.fastMux);
 }
 
@@ -354,7 +353,7 @@ function readCfg() {
   c.audioCopy = $('audioMode').value === 'copy';
   c.lossless = $('lossless').checked;
   c.fast = $('fastMode').checked;
-  c.autoAlign = $('autoAlign').checked;
+  c.autoAlign = true; // 底层固定按源 PTS 播放时钟自动对齐，不再提供易混淆的开关
   c.fastMux = $('fastMux').checked;
   c.outDir = $('outDir').value.trim();
   c.vocalOnly = $('vocalOnly').checked;
@@ -371,8 +370,10 @@ function readCfg() {
 function updateAvOffsetText(ms) {
   const el = $('avOffsetVal');
   if (!el) return;
-  if (!ms) el.textContent = '0 ms（默认对齐）';
+  if (!ms) el.textContent = '0 ms（已自动对齐）';
   else el.textContent = `${ms > 0 ? '+' : ''}${ms} ms（声音${ms > 0 ? '延后' : '提前'}）`;
+  const hint = $('avOffsetHint');
+  if (hint) hint.textContent = ms ? `当前手动偏移 ${ms > 0 ? '+' : ''}${ms} ms` : '默认 0，无需改动';
 }
 
 function crfText(v) {
@@ -523,14 +524,17 @@ function renderJobs(jobs) {
     return Math.min(100, Math.round(sum / list.length));
   };
   box.innerHTML = jobs.slice().reverse().map((j) => {
-    const statusText = { queued: '排队中', running: '转换中', done: '已完成', done_with_errors: '完成（有错误）', cancelled: '已取消' }[j.status] || j.status;
+    const kindLabel = { align: '一键对齐音频', split: '平分切割', 'ai-meta': '封面与标题' }[j.kind] || '比例转换';
+    const isTool = j.kind && j.kind !== 'convert';
+    const statusText = kindLabel + ' · ' +
+      ({ queued: '排队中', running: '运行中', done: '已完成', done_with_errors: '完成（有错误）', cancelled: '已取消' }[j.status] || j.status);
     const canCancel = j.status === 'running' || j.status === 'queued';
     const totalPct = jobPct(j);
     const items = j.items.map((it) => {
       const pct = itemPct(it);
       const isSep = it.status === 'running' && it.stage && it.stage.includes('分离') && !it.parallel;
       const isParallel = it.status === 'running' && it.parallel && it.stage && it.stage.includes('并行');
-      const isMux = it.status === 'running' && it.stage && it.stage.includes('封装');
+      const isMux = !isTool && it.status === 'running' && it.stage && it.stage.includes('封装');
       const encTag = it.encoder ? ` · ${it.encoder}` : '';
       const stageTitle = isParallel
         ? `AI 分离 + 画幅编码（并行${encTag}）`
@@ -538,7 +542,8 @@ function renderJobs(jobs) {
           ? '混流封装（视频流直接复制）'
           : isSep
             ? 'AI 人声分离（阶段 1 / 2）'
-            : (it.status === 'running' ? `画幅转换与编码（阶段 2 / 2${encTag}）`
+            : (it.status === 'running'
+              ? (isTool ? (it.stage || kindLabel) : `画幅转换与编码（阶段 2 / 2${encTag}）`)
               : (it.status === 'done' ? `已完成${encTag}`
                 : (['pending', 'queued'].includes(it.status) ? '排队等待中' : '')));
       const runningLabel = isParallel
@@ -815,7 +820,7 @@ function runTool(kind, presetPath) {
     };
   }
   api(map[kind], body).then(() => {
-    setDropStatus('已加入队列，可在「转换进度与结果」查看实时进度', true);
+    setDropStatus('已独立启动，可与转换或其他工具同时运行；在「转换进度与结果」查看实时进度', true);
     startPolling();
   }).catch((e) => alert('提交失败：' + e.message));
 }
@@ -967,7 +972,7 @@ function bindEvents() {
   document.querySelectorAll('.color-row .chip').forEach((b) => {
     b.onclick = () => { $('fillColor').value = b.dataset.color; $('fillColorHex').value = b.dataset.color; updatePreview(); };
   });
-  ['blurRange', 'dimRange', 'fxRange', 'fyRange', 'crfRange', 'customRatio', 'customW', 'customH', 'encoder', 'preset', 'maxRate', 'audioMode', 'outDir', 'bgmVolume', 'avOffset', 'vocalOnly', 'lossless', 'fastMode', 'autoAlign', 'fastMux', 'channelFormatSync', 'bgmBeatSync']
+  ['blurRange', 'dimRange', 'fxRange', 'fyRange', 'crfRange', 'customRatio', 'customW', 'customH', 'encoder', 'preset', 'maxRate', 'audioMode', 'outDir', 'bgmVolume', 'avOffset', 'vocalOnly', 'lossless', 'fastMode', 'fastMux', 'channelFormatSync', 'bgmBeatSync']
     .forEach((id) => { $(id).addEventListener('input', updatePreview); $(id).addEventListener('change', updatePreview); });
   $('channelSelect').addEventListener('change', () => {
     const ch = state.channels[$('channelSelect').value];

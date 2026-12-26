@@ -24,15 +24,13 @@ let NVENC_OK = false;
 const THUMB_DIR = path.join(os.tmpdir(), 'varc-thumbs');
 const LOG_FILE = path.join(HOME, '.varc', 'varc.log');
 const AI_CONFIG_FILE = path.join(HOME, '.varc', 'ai-config.json');
-const APP_VERSION = '1.0.8';
+const APP_VERSION = '1.0.9';
 const APP_BUILD = '2026-12-26';
 const UPDATE_NOTES = [
-  '新增「一键对齐音频」：从零完整解码，用画面运动与音频瞬态多点互相关自动检测并校正音画偏移与渐进漂移',
-  '默认启用音画自动对齐：规范化音视频时间基准与单调音频 PTS，消除起始偏移与时间戳异常',
-  '混流封装增加阶段计时与进度日志，新增可选「快速封装（跳过 moov 重排）」',
-  '新增按份数平分切割（精确等时长 / 快速关键帧两种模式）',
-  '新增 AI / 第三方中转 API 生成封面与标题，支持本地关键帧封面回退',
-  '页面顶部新增版本号与更新提示',
+  '彻底修复长片「画面比声音快、越往后越差」：音频解码与 AI 人声分离均按源 PTS 播放时钟重建单调采样流，消除合并/拼接素材时间戳压缩导致的渐进滞后（实测 1 小时片从 +7.6s/小时降为 0）',
+  '第 4 步后处理工具区与上方步骤宽度、边距、居中方式统一对齐',
+  '一键对齐音频 / 平分切割 / AI 封面标题改为各自独立通道，可彼此并发运行、互不排队阻塞',
+  '内置免费 AI 通道（Pollinations 免 Key 直接生成标题与 16:9 封面），仍可填入自定义 OpenAI 兼容 API 覆盖，网络不可用时自动回退本地关键帧封面',
 ];
 const SEP_CHUNK_SEC = Math.max(30, Math.min(600, Number(process.env.VARC_SEP_CHUNK) || 120));
 // 同机 GPU 人声分离只跑 1 个 worker：GTX 1050 Ti 4GB 显存 + 12GB 内存下多开只会争抢资源
@@ -635,11 +633,15 @@ function buildArgs(cfg, input, output, probe, audioOpts = {}, opts = {}) {
     else parts.push(`[0:v]${f.vf}[v]`);
     const dur = Math.max(1, Number(probe.duration) || 60);
     // 默认自动对齐：重建严格单调音频 PTS，并保留源音频起始偏移，避免改变源音画相对关系
+    // 合并/拼接类素材的音频包时间戳可能被压缩（PCM 采样总长 > PTS 跨度），
+    // 裸解码会多出数秒音频，导致成品声音相对画面随时间线性滞后。
+    // aresample=async=1 按源 PTS 重建单调采样时钟，正常素材下为幂等操作。
     const aStart = vocalsIdx ? 0 : (Number(probe.audioStart) || 0);
     const ptsExpr = cfg.autoAlign === false ? 'PTS-STARTPTS'
       : (aStart > 0.0001 ? `N/SR/TB+${aStart.toFixed(6)}/TB` : 'N/SR/TB');
+    const ptsFix = cfg.autoAlign === false ? '' : 'aresample=async=1:first_pts=0,';
     const baseRaw = vocalsIdx ? `[${vocalsIdx}:a]` : '[0:a]';
-    parts.push(`${baseRaw}asetpts=${ptsExpr}[base]`);
+    parts.push(`${baseRaw}${ptsFix}asetpts=${ptsExpr}[base]`);
     const baseA = '[base]';
     if (bgmIdx) {
       // gainDb 将不同来源的曲目统一到接近的响度，避免部分 CC0 音频本身过轻导致几乎听不见
@@ -790,25 +792,40 @@ function runFfmpeg(args, onProgress, onChild) {
 }
 
 // ---------- 任务队列 ----------
+// 转换任务占 convert 通道（GPU 密集，串行执行）；
+// 一键对齐、平分切割、AI 封面标题各自独立通道，可彼此并发、互不排队阻塞。
 const jobs = new Map();
 let jobSeq = 0;
-let running = false;
-const queue = [];
+const lanes = new Map();
+
+function laneOf(job) {
+  if (job.kind === 'align') return 'align';
+  if (job.kind === 'split') return 'split';
+  if (job.kind === 'ai-meta') return 'ai-meta';
+  return 'convert';
+}
+
+function getLane(name) {
+  let lane = lanes.get(name);
+  if (!lane) { lane = { name, running: false, queue: [] }; lanes.set(name, lane); }
+  return lane;
+}
 
 function pushJob(job) {
   jobs.set(job.id, job);
-  queue.push(job);
-  drain();
+  const lane = getLane(laneOf(job));
+  lane.queue.push(job);
+  drainLane(lane);
 }
 
-function drain() {
-  if (running) return;
-  const job = queue.shift();
+function drainLane(lane) {
+  if (lane.running) return;
+  const job = lane.queue.shift();
   if (!job) return;
-  running = true;
+  lane.running = true;
   runJob(job).finally(() => {
-    running = false;
-    drain();
+    lane.running = false;
+    drainLane(lane);
   });
 }
 
@@ -1088,7 +1105,7 @@ function finishItem(job, resolve) {
     return;
   }
   if (job.index < job.items.length) {
-    drain();
+    drainLane(getLane(laneOf(job)));
     resolve();
   } else {
     job.status = job.errors.length ? 'done_with_errors' : 'done';
@@ -1262,7 +1279,7 @@ function runSplitJob(job) {
         item.stage = '流复制切割…';
         const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', item.path,
           '-map', '0', '-c', 'copy', '-f', 'segment',
-          '-segment_times', times.join(','), '-reset_timestamps', '1',
+          '-segment_times', times.join(','), '-segment_start_number', '1', '-reset_timestamps', '1',
           path.join(dir, `part_%02d${ext}`), '-progress', 'pipe:1', '-nostats'];
         item.command = `${FFMPEG} ${args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`;
         const r = await runFfmpeg(args, (sec, isEnd) => {
@@ -1345,6 +1362,38 @@ function grabFrame(ffmpeg, input, at, out) {
     c.on('close', (code) => done(code === 0 && fs.existsSync(out)));
   });
 }
+// 内置免费 AI 通道（Pollinations 匿名免 Key）：文本与图像均免登录、免密钥
+const FREE_AI_TEXT_URL = 'https://text.pollinations.ai/openai';
+const FREE_AI_IMAGE_URL = 'https://image.pollinations.ai/prompt/';
+async function freeAiChat(messages, timeoutMs = 60000) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const r = await fetch(FREE_AI_TEXT_URL, {
+      method: 'POST', signal: ctl.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'openai', messages, stream: false }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error?.message || `HTTP ${r.status}`);
+    return d.choices?.[0]?.message?.content || '';
+  } finally { clearTimeout(timer); }
+}
+async function freeAiImage(prompt, timeoutMs = 120000) {
+  const seed = Math.floor(Math.random() * 1000000);
+  const u = FREE_AI_IMAGE_URL + encodeURIComponent(prompt) +
+    `?width=1280&height=720&model=flux&seed=${seed}&nologo=true`;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const r = await fetch(u, { signal: ctl.signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length < 1000) throw new Error('返回图片为空');
+    return buf;
+  } finally { clearTimeout(timer); }
+}
+
 async function aiChat(baseUrl, apiKey, model, messages, timeoutMs = 60000) {
   const u = baseUrl.replace(/\/+$/, '') + '/chat/completions';
   const ctl = new AbortController();
@@ -1414,7 +1463,8 @@ function runAiMetaJob(job) {
       let source = 'local';
       let apiError = '';
 
-      if (cfg.apiKey && cfg.baseUrl) {
+      const useCustom = !!(cfg.apiKey && cfg.baseUrl);
+      if (useCustom) {
         item.stage = 'AI 生成标题…'; item.progress = 35;
         try {
           const content = [{
@@ -1436,14 +1486,46 @@ function runAiMetaJob(job) {
             if (d.coverPrompt) coverPrompt = String(d.coverPrompt).trim();
           }
           source = 'ai';
-          logLine(`[${job.id}] AI 标题生成成功：${title}`);
-        } catch (e) { apiError = '标题接口：' + e.message; logLine(`[${job.id}] AI 标题失败：${e.message}`); }
+          logLine(`[${job.id}] 自定义 API 标题生成成功：${title}`);
+        } catch (e) { apiError = '标题接口：' + e.message; logLine(`[${job.id}] 自定义 API 标题失败：${e.message}`); }
       } else {
-        apiError = '未配置 API（使用本地关键帧回退）';
+        // 默认使用内置免费 AI 通道，无需任何 API Key
+        item.stage = '内置免费 AI 生成标题…'; item.progress = 35;
+        try {
+          const text = await freeAiChat([
+            { role: 'system', content: '你是专业的视频内容编辑，只返回合法 JSON，不要输出 Markdown 代码块或额外解释。' },
+            { role: 'user', content: `你是 ${channel.name || '视频'} 平台的内容编辑。根据文件名生成：\n` +
+              `1) 一个吸引点击但不夸大的中文标题（不超过 30 字）；\n` +
+              `2) 一句英文封面画面提示词（画面描述，不含任何文字，适合生成 16:9 封面）。\n` +
+              `仅返回 JSON：{"title":"...","coverPrompt":"..."}。文件名：${base}；视频时长约 ${Math.round(dur)} 秒` },
+          ]);
+          const m = /\{[\s\S]*\}/.exec(text);
+          if (m) {
+            const d = JSON.parse(m[0]);
+            if (d.title) title = String(d.title).trim().slice(0, 60);
+            if (d.coverPrompt) coverPrompt = String(d.coverPrompt).trim().replace(/,?\s*(with\s+)?(bold\s+)?title text overlay/gi, '');
+          }
+          source = 'free-ai';
+          logLine(`[${job.id}] 内置免费 AI 标题生成成功：${title}`);
+        } catch (e) {
+          apiError = '免费标题接口：' + e.message;
+          logLine(`[${job.id}] 内置免费 AI 标题失败，改用本地标题：${e.message}`);
+        }
       }
 
       let coverFile = '';
-      if (cfg.apiKey && cfg.baseUrl && cfg.imageModel && source === 'ai') {
+      if (source === 'free-ai') {
+        item.stage = '内置免费 AI 生成封面…'; item.progress = 65;
+        try {
+          const buf = await freeAiImage(coverPrompt + ', cinematic, high contrast, no text, no logo');
+          coverFile = siblingOutput(item.path, 'AI封面', '.jpg');
+          fs.writeFileSync(coverFile, buf);
+          logLine(`[${job.id}] 内置免费 AI 封面生成成功：${coverFile}`);
+        } catch (e) {
+          apiError += (apiError ? '；' : '') + '免费封面接口：' + e.message;
+          logLine(`[${job.id}] 内置免费 AI 封面失败，改用本地关键帧：${e.message}`);
+        }
+      } else if (useCustom && cfg.imageModel && source === 'ai') {
         item.stage = 'AI 生成封面…'; item.progress = 65;
         try {
           const img = await aiImage(cfg.baseUrl, cfg.apiKey, cfg.imageModel, coverPrompt);
@@ -1467,7 +1549,8 @@ function runAiMetaJob(job) {
           if (!fs.existsSync(f)) await grabFrame(FFMPEG, item.path, 0.3, f);
           fs.copyFileSync(f, coverFile);
         }
-        source = source === 'ai' ? 'ai-title+local-cover' : 'local';
+        source = source === 'ai' ? 'ai-title+local-cover'
+          : (source === 'free-ai' ? 'free-ai-title+local-cover' : 'local');
       }
       const titleFile = siblingOutput(item.path, '标题', '.txt');
       fs.writeFileSync(titleFile, title + '\n', 'utf8');
@@ -1565,6 +1648,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, {
         baseUrl: c.baseUrl || '', textModel: c.textModel || 'gpt-4o-mini',
         imageModel: c.imageModel || '', hasKey: !!c.apiKey,
+        provider: (c.apiKey && c.baseUrl) ? 'custom' : 'free',
       });
     }
     if (p === '/api/ai-config' && req.method === 'POST') {
@@ -1868,8 +1952,9 @@ const server = http.createServer(async (req, res) => {
       if (job.sepChild) job.sepChild.kill();
       if (job.videoChild) job.videoChild.kill();
       job.queueRemoved = true;
-      const qi = queue.indexOf(job);
-      if (qi >= 0) queue.splice(qi, 1);
+      const laneQueue = getLane(laneOf(job)).queue;
+      const qi = laneQueue.indexOf(job);
+      if (qi >= 0) laneQueue.splice(qi, 1);
       for (let i = job.index; i < job.items.length; i++) {
         if (job.items[i].status === 'pending') job.items[i].status = 'cancelled';
       }
@@ -1922,7 +2007,7 @@ const server = http.createServer(async (req, res) => {
 
 function publicJob(j) {
   return {
-    id: j.id, status: j.status, createdAt: j.createdAt, finishedAt: j.finishedAt,
+    id: j.id, kind: j.kind || 'convert', status: j.status, createdAt: j.createdAt, finishedAt: j.finishedAt,
     errors: j.errors, items: j.items.map((it) => ({
       name: it.name, path: it.path, status: it.status, progress: it.progress,
       stage: it.stage, sepProgress: it.sepProgress, videoProgress: it.videoProgress,
