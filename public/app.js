@@ -31,6 +31,8 @@ const state = {
   curDir: '',
   currentJobId: null,
   jobs: [],
+  collapsedJobs: new Set(),
+  manualExpand: new Set(),
   bgmLibrary: [],
   bgmAuto: null,
 };
@@ -523,8 +525,17 @@ function renderJobs(jobs) {
     }, 0);
     return Math.min(100, Math.round(sum / list.length));
   };
-  box.innerHTML = jobs.slice().reverse().map((j) => {
-    const kindLabel = { align: '一键对齐音频', split: '平分切割', 'ai-meta': '封面与标题' }[j.kind] || '比例转换';
+  const displayJobs = jobs.slice().reverse();
+  const isTerminal = (s) => ['done', 'done_with_errors', 'cancelled'].includes(s);
+  // 任务多时自动折叠较旧的已结束任务，保持最新任务展开；用户手动展开/收起优先
+  displayJobs.forEach((j, idx) => {
+    if (!isTerminal(j.status)) state.collapsedJobs.delete(j.id);
+    else if (idx >= 2 && !state.manualExpand.has(j.id)) state.collapsedJobs.add(j.id);
+  });
+  $('foldAllJobs').textContent = state.jobs.length > 0 && state.jobs.every((j) => state.collapsedJobs.has(j.id))
+    ? '全部展开' : '全部收起';
+  box.innerHTML = displayJobs.map((j) => {
+    const kindLabel = { align: '一键对齐音频', split: '平分切割', 'ai-meta': '封面与标题', transcript: '文案提取' }[j.kind] || '比例转换';
     const isTool = j.kind && j.kind !== 'convert';
     const statusText = kindLabel + ' · ' +
       ({ queued: '排队中', running: '运行中', done: '已完成', done_with_errors: '完成（有错误）', cancelled: '已取消' }[j.status] || j.status);
@@ -576,15 +587,27 @@ function renderJobs(jobs) {
         }
         if (it.aiMeta) {
           const m = it.aiMeta;
-          extra += `<div class="res-detail">标题：<b>${esc(m.title)}</b>${m.source && m.source !== 'local' ? ` · 来源 ${esc(m.source)}` : ''}</div>` +
-            `<div class="res-detail">封面：<code>${esc(m.coverFile)}</code>${m.apiError ? `（${esc(m.apiError)}）` : ''}</div>` +
-            `<div class="res-actions"><a class="res-cover" href="/api/thumbnail?path=${encodeURIComponent(m.coverFile)}" target="_blank"><img src="/api/thumbnail?path=${encodeURIComponent(m.coverFile)}" alt="AI 封面" onerror="this.parentElement.classList.add('no-cover')"></a></div>`;
+          extra += `<div class="res-detail">标题：<b>${esc(m.title)}</b>${m.source && m.source !== 'local' ? ` · 来源 ${esc(m.source)}` : ''}` +
+            `${m.textProvider ? ` · 文本通道 ${esc(m.textProvider)}` : ''}</div>` +
+            `<div class="res-detail">封面：<code>${esc(m.coverFile)}</code>${m.coverSource ? ` · ${esc(m.coverSource)}` : ''}${m.apiError ? `（${esc(m.apiError)}）` : ''}</div>` +
+            (m.transcriptFile
+              ? `<div class="res-detail">文案依据：${m.transcriptChars} 字（${esc(m.transcriptSource)}）· <code>${esc(m.transcriptFile)}</code></div>`
+              : '') +
+            `<div class="res-actions"><a class="res-cover" href="/api/thumbnail?path=${encodeURIComponent(m.coverFile)}" target="_blank"><img src="/api/thumbnail?path=${encodeURIComponent(m.coverFile)}" alt="封面" onerror="this.parentElement.classList.add('no-cover')"></a></div>`;
+        }
+        if (it.transcriptInfo) {
+          const t = it.transcriptInfo;
+          extra += `<div class="res-detail">识别来源：${esc(t.source)} · ${t.chars} 字 / ${t.segments || 0} 段` +
+            `${t.removeBgm ? ' · 已去 BGM 留人声' : ' · 未去 BGM'}</div>` +
+            (t.txtFile ? `<div class="res-detail">TXT 文案：<code>${esc(t.txtFile)}</code></div>` : '') +
+            (t.srtFile ? `<div class="res-detail">SRT 字幕：<code>${esc(t.srtFile)}</code></div>` : '');
         }
         const hasFileOutput = /\.(mp4|mov|mkv|avi|webm|m4v|flv|wmv|ts)$/i.test(it.output || '');
         const toolBtns = hasFileOutput
           ? `<button type="button" class="res-btn" data-tool="align" data-tool-path="${esc(it.output)}">一键对齐音频</button>` +
             `<button type="button" class="res-btn" data-tool="split" data-tool-path="${esc(it.output)}">平分切割</button>` +
-            `<button type="button" class="res-btn" data-tool="ai" data-tool-path="${esc(it.output)}">封面与标题</button>`
+            `<button type="button" class="res-btn" data-tool="ai" data-tool-path="${esc(it.output)}">封面与标题</button>` +
+            `<button type="button" class="res-btn" data-tool="transcript" data-tool-path="${esc(it.output)}">提取文案/字幕</button>`
           : '';
         detail = `<div class="res-detail">源：<code>${esc(it.path)}</code></div>` +
           `<div class="res-detail">输出：<code>${esc(it.output)}</code></div>` +
@@ -629,8 +652,10 @@ function renderJobs(jobs) {
       ? (j.finishedAt ? j.finishedAt - j.createdAt : Date.now() - j.createdAt)
       : 0;
     const altClass = (jobs.indexOf(j) % 2 === 1) ? ' alt' : '';
-    return `<div class="job-card${altClass} st-${esc(j.status)}">
+    const collapsed = state.collapsedJobs.has(j.id);
+    return `<div class="job-card${altClass} st-${esc(j.status)}${collapsed ? ' collapsed' : ''}">
       <div class="job-head">
+        <button type="button" class="fold-btn" data-fold="${esc(j.id)}" title="${collapsed ? '展开任务' : '收起任务'}">${collapsed ? '▸' : '▾'}</button>
         <b>任务 ${esc(j.id)}</b>
         <span class="job-status ${j.status}">${statusText}</span>
         <span class="note">${j.items.length} 个视频</span>
@@ -787,66 +812,75 @@ function bindDragDrop() {
 }
 
 // ---------- 后处理工具 ----------
-// GitHub 开源清单（mnfst/awesome-free-llm-apis 等）收录的免费 Token 通道预设
-const AI_PRESETS = {
-  agnes: {
-    baseUrl: 'https://apihub.agnes-ai.com/v1', textModel: 'agnes-2.0-flash', imageModel: 'agnes-image-2.1-flash',
-    note: 'Agnes AI：邮箱注册即可免费获取 Key，文本与图片均长期免费（20 RPM）；填好 Key 后点「保存 API 配置」。',
-  },
-  openrouter: {
-    baseUrl: 'https://openrouter.ai/api/v1', textModel: 'openrouter/free', imageModel: '',
-    note: 'OpenRouter：注册后创建 Key，自动路由免费模型池（20 RPM / 50 RPD）；封面继续走内置免 Key 或本地关键帧。',
-  },
-  groq: {
-    baseUrl: 'https://api.groq.com/openai/v1', textModel: 'openai/gpt-oss-20b', imageModel: '',
-    note: 'Groq：免绑卡注册建 Key，免费层 10 RPM / 100 RPD；仅文本，封面继续走内置免 Key 或本地关键帧。',
-  },
-  zhipu: {
-    baseUrl: 'https://open.bigmodel.cn/api/paas/v4', textModel: 'glm-4.7-flash', imageModel: '',
-    note: '智谱 Z AI：免卡免实名，GLM-4.7-Flash 永久免费（限 1 并发），国内直连；仅文本。',
-  },
-  modelscope: {
-    baseUrl: 'https://api-inference.modelscope.cn/v1', textModel: 'Qwen/Qwen3.5-27B', imageModel: '',
-    note: '魔搭 ModelScope：需绑定已实名阿里云账号，每日约 250 次免费调用，国内直连；仅文本。',
-  },
-  free: {
-    baseUrl: '', textModel: '', imageModel: '',
-    note: '已恢复内置免 Key 自动通道：Kilo Code → OVHcloud → LLM7 → Pollinations，封面自动等待限流冷却。',
-  },
+// 三组独立配置：文本 / 生图 / 生视频，每组各自管理 Base URL + API Key + Model
+const AI_GROUP_IDS = {
+  text: ['aiTextBaseUrl', 'aiTextApiKey', 'aiTextModel'],
+  image: ['aiImageBaseUrl', 'aiImageApiKey', 'aiImageModel'],
+  video: ['aiVideoBaseUrl', 'aiVideoApiKey', 'aiVideoModel'],
 };
-function applyAiPreset(name) {
-  const p = AI_PRESETS[name];
+const AI_TEXT_PRESETS = {
+  agnes: { baseUrl: 'https://apihub.agnes-ai.com/v1', model: 'agnes-2.0-flash' },
+  openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: 'openrouter/free' },
+  groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-20b' },
+  zhipu: { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.7-flash' },
+  modelscope: { baseUrl: 'https://api-inference.modelscope.cn/v1', model: 'Qwen/Qwen3.5-27B' },
+  free: { baseUrl: '', model: '' },
+};
+const AI_IMAGE_PRESETS = {
+  agnes: { baseUrl: 'https://apihub.agnes-ai.com/v1', model: 'agnes-image-2.1-flash' },
+  clear: { baseUrl: '', model: '' },
+};
+function applyAiPreset(group, name) {
+  const p = (group === 'text' ? AI_TEXT_PRESETS : AI_IMAGE_PRESETS)[name];
   if (!p) return;
-  $('aiBaseUrl').value = p.baseUrl;
-  $('aiTextModel').value = p.textModel;
-  $('aiImageModel').value = p.imageModel;
-  if (name === 'free') $('aiApiKey').value = '';
-  $('aiPresetNote').textContent = p.note;
-  document.querySelectorAll('.ai-preset').forEach((b) => b.classList.toggle('active', b.dataset.preset === name));
-  if (name === 'free') {
-    api('/api/ai-config', { baseUrl: '', textModel: '', imageModel: '', clearKey: true })
-      .then(() => { $('aiApiKey').placeholder = 'API Key（仅保存在本机 ~/.varc/ai-config.json）'; })
-      .catch(() => {});
+  const [urlId, keyId, modelId] = AI_GROUP_IDS[group];
+  $(urlId).value = p.baseUrl;
+  $(modelId).value = p.model;
+  if (!p.baseUrl) $(keyId).value = '';
+  document.querySelectorAll(`.ai-preset[data-group="${group}"]`).forEach((b) =>
+    b.classList.toggle('active', b.dataset.preset === name));
+  if (!p.baseUrl) {
+    const body = { [group]: { baseUrl: '', model: '', clearKey: true } };
+    api('/api/ai-config', body).catch(() => {});
   }
+}
+function readAiCfgFromUi() {
+  const out = {};
+  for (const [g, ids] of Object.entries(AI_GROUP_IDS)) {
+    out[g] = {
+      baseUrl: $(ids[0]).value.trim(),
+      apiKey: $(ids[1]).value.trim(),
+      model: $(ids[2]).value.trim(),
+    };
+  }
+  return out;
 }
 async function loadAiConfig() {
   try {
     const c = await api('/api/ai-config');
-    $('aiBaseUrl').value = c.baseUrl || '';
-    $('aiTextModel').value = c.textModel || 'gpt-4o-mini';
-    $('aiImageModel').value = c.imageModel || '';
-    if (c.hasKey) $('aiApiKey').placeholder = 'API Key 已保存在本机（留空保持不变）';
-    if (!c.baseUrl) {
-      document.querySelectorAll('.ai-preset').forEach((b) => b.classList.toggle('active', b.dataset.preset === 'free'));
-    } else {
-      const hit = Object.entries(AI_PRESETS).find(([, p]) => p.baseUrl && p.baseUrl === c.baseUrl);
-      if (hit) document.querySelectorAll('.ai-preset').forEach((b) => b.classList.toggle('active', b.dataset.preset === hit[0]));
+    for (const [g, ids] of Object.entries(AI_GROUP_IDS)) {
+      const item = c[g] || {};
+      $(ids[0]).value = item.baseUrl || '';
+      $(ids[1]).value = '';
+      $(ids[2]).value = item.model || '';
+      if (item.hasKey) $(ids[1]).placeholder = 'API Key 已保存在本机（留空保持不变）';
+      else $(ids[1]).placeholder = `${g} 组 API Key（仅保存在本机 ~/.varc/ai-config.json）`;
     }
+    const t = c.text || {};
+    document.querySelectorAll('.ai-preset[data-group="text"]').forEach((b) => {
+      const p = AI_TEXT_PRESETS[b.dataset.preset];
+      b.classList.toggle('active', !!p && p.baseUrl === (t.baseUrl || ''));
+    });
+    const im = c.image || {};
+    document.querySelectorAll('.ai-preset[data-group="image"]').forEach((b) => {
+      const p = AI_IMAGE_PRESETS[b.dataset.preset];
+      b.classList.toggle('active', !!p && p.baseUrl === (im.baseUrl || ''));
+    });
   } catch (_) {}
 }
 function runTool(kind, presetPath) {
-  const map = { align: '/api/align-audio', split: '/api/split-equal', ai: '/api/ai-meta' };
-  const inputId = { align: 'alignPath', split: 'splitPath', ai: 'aiMetaPath' };
+  const map = { align: '/api/align-audio', split: '/api/split-equal', ai: '/api/ai-meta', transcript: '/api/transcript' };
+  const inputId = { align: 'alignPath', split: 'splitPath', ai: 'aiMetaPath', transcript: 'transcriptPath' };
   const path = presetPath || $(inputId[kind]).value.trim() || latestOutput();
   if (!path) {
     alert('请先选择视频，或完成一次转换以自动获取最近输出');
@@ -861,12 +895,10 @@ function runTool(kind, presetPath) {
     body.encoder = c.encoder; body.fast = c.fast; body.crf = c.crf;
   } else if (kind === 'ai') {
     body.channel = c.channel;
-    // 仅传非空字段，避免界面留空覆盖本机已保存的自定义 API Key
-    body.ai = {};
-    for (const [k, id] of Object.entries({ baseUrl: 'aiBaseUrl', apiKey: 'aiApiKey', textModel: 'aiTextModel', imageModel: 'aiImageModel' })) {
-      const v = $(id).value.trim();
-      if (v) body.ai[k] = v;
-    }
+    body.ai = readAiCfgFromUi();
+  } else if (kind === 'transcript') {
+    body.removeBgm = $('transcriptRemoveBgm').checked;
+    body.format = $('transcriptFormat').value;
   }
   api(map[kind], body).then(() => {
     setDropStatus('已独立启动，可与转换或其他工具同时运行；在「转换进度与结果」查看实时进度', true);
@@ -889,24 +921,36 @@ function bindEvents() {
   $('alignAudioBtn').onclick = () => runTool('align');
   $('splitBtn').onclick = () => runTool('split');
   $('aiMetaBtn').onclick = () => runTool('ai');
+  $('transcriptBtn').onclick = () => runTool('transcript');
   $('pickAlignRecent').onclick = () => { $('alignPath').value = latestOutput(); };
   $('pickSplitRecent').onclick = () => { $('splitPath').value = latestOutput(); };
   $('pickAiRecent').onclick = () => { $('aiMetaPath').value = latestOutput(); };
+  $('pickTranscriptRecent').onclick = () => { $('transcriptPath').value = latestOutput(); };
   $('saveAiCfg').onclick = () => {
-    api('/api/ai-config', {
-      baseUrl: $('aiBaseUrl').value.trim(),
-      apiKey: $('aiApiKey').value.trim(),
-      textModel: $('aiTextModel').value.trim() || 'gpt-4o-mini',
-      imageModel: $('aiImageModel').value.trim(),
-    }).then(() => {
-      $('aiApiKey').value = '';
-      $('aiApiKey').placeholder = 'API Key 已保存在本机（留空保持不变）';
-      setDropStatus('AI 接口配置已保存到本机', false);
+    api('/api/ai-config', readAiCfgFromUi()).then(() => {
+      for (const ids of Object.values(AI_GROUP_IDS)) {
+        $(ids[1]).value = '';
+        $(ids[1]).placeholder = 'API Key 已保存在本机（留空保持不变）';
+      }
+      setDropStatus('三组 AI 接口配置已保存到本机（文本 / 生图 / 生视频各自独立）', false);
     }).catch((e) => alert('保存失败：' + e.message));
   };
   document.querySelectorAll('.ai-preset').forEach((b) => {
-    b.onclick = () => applyAiPreset(b.dataset.preset);
+    b.onclick = () => applyAiPreset(b.dataset.group, b.dataset.preset);
   });
+  $('foldAllJobs').onclick = () => {
+    const allCollapsed = state.jobs.length > 0 && state.jobs.every((j) => state.collapsedJobs.has(j.id));
+    if (allCollapsed) {
+      state.collapsedJobs.clear();
+      state.jobs.forEach((j) => state.manualExpand.add(j.id));
+      $('foldAllJobs').textContent = '全部收起';
+    } else {
+      state.jobs.forEach((j) => state.collapsedJobs.add(j.id));
+      state.manualExpand.clear();
+      $('foldAllJobs').textContent = '全部展开';
+    }
+    renderJobs(state.jobs);
+  };
   $('goDir').onclick = () => loadDir($('dirInput').value.trim());
   $('dirInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadDir($('dirInput').value.trim()); });
   $('upDir').onclick = () => {
@@ -1073,6 +1117,19 @@ function bindEvents() {
   };
 
   $('jobsList').addEventListener('click', (e) => {
+    const fold = e.target.closest('[data-fold]');
+    if (fold) {
+      const id = fold.dataset.fold;
+      if (state.collapsedJobs.has(id)) {
+        state.collapsedJobs.delete(id);
+        state.manualExpand.add(id);
+      } else {
+        state.collapsedJobs.add(id);
+        state.manualExpand.delete(id);
+      }
+      renderJobs(state.jobs);
+      return;
+    }
     const tool = e.target.closest('[data-tool]');
     if (tool) { runTool(tool.dataset.tool, tool.dataset.toolPath); return; }
     const cancel = e.target.closest('[data-cancel]');

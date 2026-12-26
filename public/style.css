@@ -199,6 +199,14 @@ textarea { resize: vertical; }
 .job-card.alt .job-head { background: #e8f0ff; border-bottom-color: #d3e1f8; }
 .job-card.alt .result-item { border-bottom-color: #dfe8f7; }
 .job-card.alt .cancel-btn { background: #fff; }
+.job-card.collapsed { margin-bottom: 8px; }
+.job-card.collapsed .job-progress, .job-card.collapsed .result-item { display: none; }
+.fold-btn {
+  border: 1px solid #cbd5e1; background: #fff; color: #475569;
+  border-radius: 6px; width: 24px; height: 24px; line-height: 1;
+  cursor: pointer; font-size: 13px; display: grid; place-items: center; padding: 0;
+}
+.fold-btn:hover { border-color: var(--accent); color: var(--accent); }
 .job-head b { font-size: 13px; }
 .job-status { padding: 2px 8px; border-radius: 12px; font-size: 11px; background: #e5e7eb; color: #4b5563; }
 .job-status.running { background: var(--accent-soft); color: var(--accent); }
@@ -413,6 +421,14 @@ textarea { resize: vertical; }
 .ai-preset:hover { border-color: var(--accent); color: var(--accent); background: #eff6ff; }
 .ai-preset.active { border-color: var(--accent); background: var(--accent); color: #fff; }
 .ai-preset-note { font-size: 11px; color: var(--muted); line-height: 1.5; }
+.ai-group { padding: 8px 0 10px; border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+.ai-group:last-of-type { border-bottom: 0; }
+.ai-group-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 12px; }
+.ai-group-head b { color: var(--text); }
+.ai-group-head span { color: var(--muted); font-size: 11px; }
+.ai-group .ai-config-grid { margin: 6px 0 0; }
+.check-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #374151; cursor: pointer; }
+.check-row input { width: auto; accent-color: var(--accent); }
 
 @media (max-width: 1080px) {
   .tool-grid { grid-template-columns: 1fr; }

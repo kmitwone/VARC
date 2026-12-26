@@ -330,6 +330,7 @@
     <span class="step">3</span>
     <h2>转换进度与结果</h2>
     <span class="hint" id="jobsHint">尚无任务</span>
+    <button id="foldAllJobs" class="cancel-btn" style="margin-left:0">全部收起</button>
     <button id="clearJobs" class="cancel-btn" style="margin-left:0">清空记录</button>
   </div>
   <div id="jobsList" class="jobs-list">
@@ -378,33 +379,79 @@
     </div>
 
     <div class="tool-card">
-      <h3>AI 封面与标题 <span class="free-tag">内置免费 · 免 Key</span></h3>
-      <p>无需填写任何 API Key：内置 GitHub 开源清单收录的多条免 Key 通道自动故障转移（Kilo Code / OVHcloud / LLM7 / Pollinations），生成中文标题与 16:9 封面；封面遇免费限流自动等待冷却，网络不可用时回退本地关键帧封面。</p>
+      <h3>文案提取（去 BGM → 字幕）<span class="free-tag">本地识别 · 免 Key</span></h3>
+      <p>导入任意视频，先 AI 去除背景音只保留人声，再本地识别字幕，导出 <b>TXT 纯文案</b> 与 <b>SRT 带时间码字幕</b>。若视频已有字幕文件或内嵌字幕轨，则直接提取，免语音识别。</p>
+      <div class="two-col">
+        <div>
+          <span class="mini-label">导出格式</span>
+          <select id="transcriptFormat">
+            <option value="both">TXT + SRT（同时导出，推荐）</option>
+            <option value="txt">仅 TXT 纯文案</option>
+            <option value="srt">仅 SRT 带时间码</option>
+          </select>
+        </div>
+        <div>
+          <span class="mini-label">去背景音</span>
+          <label class="check-row"><input type="checkbox" id="transcriptRemoveBgm" checked> 先去 BGM 留人声再识别</label>
+        </div>
+      </div>
+      <div class="path-row">
+        <input id="transcriptPath" type="text" placeholder="视频路径（留空自动取最近完成的输出）">
+        <button type="button" class="btn-mini" id="pickTranscriptRecent">最近输出</button>
+      </div>
+      <button type="button" class="res-btn primary" id="transcriptBtn">提取文案并导出字幕</button>
+    </div>
+
+    <div class="tool-card">
+      <h3>AI 封面与标题 <span class="free-tag">文本免费 · 文案驱动</span></h3>
+      <p>先提取视频文案（字幕文件 / 内嵌字幕 / 本地语音识别），再据此生成标题与封面画面提示词，不凭文件名瞎猜。生图不提供免费通道：未配置生图组时直接取视频关键帧 + 标题叠字。</p>
       <details class="advanced-fold">
-        <summary>可选：GitHub 免费 Token 通道 / 自定义 OpenAI 兼容 API</summary>
-        <div class="ai-presets" id="aiPresets">
-          <button type="button" class="ai-preset" data-preset="agnes">Agnes AI（文本+图片免费）</button>
-          <button type="button" class="ai-preset" data-preset="openrouter">OpenRouter（免费模型）</button>
-          <button type="button" class="ai-preset" data-preset="groq">Groq（免费层）</button>
-          <button type="button" class="ai-preset" data-preset="zhipu">智谱 GLM-Flash</button>
-          <button type="button" class="ai-preset" data-preset="modelscope">魔搭 ModelScope</button>
-          <button type="button" class="ai-preset" data-preset="free">恢复免 Key 自动通道</button>
+        <summary>API 分组配置（文本 / 生图 / 生视频，各组独立 URL + Key + Model）</summary>
+        <div class="ai-group">
+          <div class="ai-group-head"><b>① 标题文本模型</b><span>留空 URL 使用内置免费文本通道</span></div>
+          <div class="ai-presets" data-presets="text">
+            <button type="button" class="ai-preset" data-group="text" data-preset="agnes">Agnes AI</button>
+            <button type="button" class="ai-preset" data-group="text" data-preset="openrouter">OpenRouter</button>
+            <button type="button" class="ai-preset" data-group="text" data-preset="groq">Groq</button>
+            <button type="button" class="ai-preset" data-group="text" data-preset="zhipu">智谱 GLM</button>
+            <button type="button" class="ai-preset" data-group="text" data-preset="modelscope">魔搭 ModelScope</button>
+            <button type="button" class="ai-preset" data-group="text" data-preset="free">免 Key 免费通道</button>
+          </div>
+          <div class="ai-config-grid">
+            <input id="aiTextBaseUrl" type="text" placeholder="文本组 Base URL，如 https://apihub.agnes-ai.com/v1">
+            <input id="aiTextApiKey" type="password" placeholder="文本组 API Key（仅保存在本机 ~/.varc/ai-config.json）">
+            <input id="aiTextModel" type="text" placeholder="文本组模型名，如 agnes-2.0-flash">
+          </div>
         </div>
-        <div class="ai-preset-note" id="aiPresetNote">以上预设来自 GitHub 免费 API 清单，免费 Key 在对应官网用邮箱或 GitHub 账号免费获取；留空 Base URL 则使用内置免 Key 自动通道。Key 仅保存在本机。</div>
-        <div class="ai-config-grid">
-          <input id="aiBaseUrl" type="text" placeholder="自定义 API Base URL，留空则用内置免费通道">
-          <input id="aiApiKey" type="password" placeholder="API Key（仅保存在本机 ~/.varc/ai-config.json）">
-          <input id="aiTextModel" type="text" placeholder="标题模型，如 gpt-4o-mini">
-          <input id="aiImageModel" type="text" placeholder="封面模型，如 gpt-image-1">
+        <div class="ai-group">
+          <div class="ai-group-head"><b>② 生图模型（封面）</b><span>无免费通道；留空 = 视频关键帧 + 标题叠字</span></div>
+          <div class="ai-presets" data-presets="image">
+            <button type="button" class="ai-preset" data-group="image" data-preset="agnes">Agnes AI 生图</button>
+            <button type="button" class="ai-preset" data-group="image" data-preset="clear">清空（用本地关键帧）</button>
+          </div>
+          <div class="ai-config-grid">
+            <input id="aiImageBaseUrl" type="text" placeholder="生图组 Base URL（OpenAI 兼容 /v1）">
+            <input id="aiImageApiKey" type="password" placeholder="生图组 API Key（独立于文本组）">
+            <input id="aiImageModel" type="text" placeholder="生图组模型名，如 agnes-image-2.1-flash">
+          </div>
         </div>
-        <button type="button" class="btn-mini" id="saveAiCfg">保存 API 配置</button>
+        <div class="ai-group">
+          <div class="ai-group-head"><b>③ 生视频模型（预留）</b><span>独立保存，供后续视频生成功能使用</span></div>
+          <div class="ai-config-grid">
+            <input id="aiVideoBaseUrl" type="text" placeholder="生视频组 Base URL">
+            <input id="aiVideoApiKey" type="password" placeholder="生视频组 API Key（独立保存）">
+            <input id="aiVideoModel" type="text" placeholder="生视频组模型名，如 agnes-video-v2.0">
+          </div>
+        </div>
+        <div class="ai-preset-note">三组各自管理 Base URL、API Key 与 Model，互不影响；免费 Key 可在对应官网用邮箱或 GitHub 账号免费获取。</div>
+        <button type="button" class="btn-mini" id="saveAiCfg">保存三组 API 配置</button>
       </details>
       <div class="path-row">
         <input id="aiMetaPath" type="text" placeholder="视频路径（留空自动取最近完成的输出）">
         <button type="button" class="btn-mini" id="pickAiRecent">最近输出</button>
       </div>
       <div class="tool-actions">
-        <button type="button" class="res-btn primary" id="aiMetaBtn">免费生成标题与封面</button>
+        <button type="button" class="res-btn primary" id="aiMetaBtn">生成标题与封面</button>
       </div>
     </div>
   </div>

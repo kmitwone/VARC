@@ -24,13 +24,13 @@ let NVENC_OK = false;
 const THUMB_DIR = path.join(os.tmpdir(), 'varc-thumbs');
 const LOG_FILE = path.join(HOME, '.varc', 'varc.log');
 const AI_CONFIG_FILE = path.join(HOME, '.varc', 'ai-config.json');
-const APP_VERSION = '1.0.10';
+const APP_VERSION = '1.0.11';
 const APP_BUILD = '2026-12-26';
 const UPDATE_NOTES = [
-  '免费 AI 升级为 GitHub 开源清单收录的多免 Key 通道自动故障转移（Kilo Code → OVHcloud → LLM7 → Pollinations），不再依赖单一接口；封面自动等待 45 秒免费限流冷却并支持本机 SD WebUI，始终可用本地关键帧兜底',
-  '新增 GitHub 免费 Token 通道一键预设（Agnes AI / OpenRouter / Groq / 智谱 GLM / 魔搭 ModelScope），填入免费邮箱或 GitHub 登录得到的 Key 即可使用',
-  '任务卡片交替背景色 + 状态色左边框，多个任务之间一眼区分',
-  '修复已保存的自定义 AI Key 在界面留空时被空值覆盖的问题',
+  '移除免费生图：标题文本、生图、生视频改为三组独立配置，每组各自填写 Base URL + API Key + Model；免费通道仅保留文本，生图未配置时直接取视频关键帧 + 标题叠字封面',
+  '标题与封面提示词基于视频文案（字幕文件 / 内嵌字幕轨 / 本地 faster-whisper 语音识别）生成，不再凭文件名瞎猜',
+  '新增「文案提取」工具：去 BGM 保留人声 → 识别字幕 → 同时导出 TXT 与带时间码 SRT',
+  '第三步任务卡片支持折叠与全部收起/展开，转换任务多时页面不再过长',
 ];
 const SEP_CHUNK_SEC = Math.max(30, Math.min(600, Number(process.env.VARC_SEP_CHUNK) || 120));
 // 同机 GPU 人声分离只跑 1 个 worker：GTX 1050 Ti 4GB 显存 + 12GB 内存下多开只会争抢资源
@@ -802,6 +802,7 @@ function laneOf(job) {
   if (job.kind === 'align') return 'align';
   if (job.kind === 'split') return 'split';
   if (job.kind === 'ai-meta') return 'ai-meta';
+  if (job.kind === 'transcript') return 'transcript';
   return 'convert';
 }
 
@@ -898,6 +899,52 @@ function separateVocals(input, onProgress, onChild, duration, existingDir) {
   });
 }
 
+// 视频文案提取：字幕文件 → 内嵌字幕轨 → 本地 faster-whisper ASR（只在本机运行）
+function extractTranscript(input, outTxt, outSrt, onProgress, onChild, timeoutMs = 1800000) {
+  return new Promise((resolve, reject) => {
+    const worker = path.join(ROOT, 'scripts', 'transcript_worker.py');
+    if (!fs.existsSync(worker)) {
+      return reject(new Error('缺少文案提取模块 scripts/transcript_worker.py'));
+    }
+    // 将本机 ffmpeg/ffprobe 所在目录加入 PATH，保证打包版 Python worker 也能直接调用
+    const binDirs = [path.dirname(FFMPEG), path.dirname(FFPROBE)].filter(Boolean);
+    const env = Object.assign({}, process.env, {
+      PATH: binDirs.concat(process.env.PATH || '').join(path.delimiter),
+      VARC_ASR_MAX_SEC: String(Math.max(0, Number(process.env.VARC_ASR_MAX_SEC) || 0)),
+      VARC_ASR_MODEL: process.env.VARC_ASR_MODEL || 'small',
+    });
+    const child = spawn(PYTHON, [worker, input, outTxt, outSrt].filter(Boolean), { windowsHide: true, env });
+    if (onChild) onChild(child);
+    let outBuf = '';
+    let errTail = '';
+    let result = null;
+    const timer = setTimeout(() => { try { child.kill(); } catch (_) {} }, timeoutMs);
+    const consume = (chunk, isErr) => {
+      const s = chunk.toString();
+      if (isErr) { errTail = (errTail + s).slice(-2500); return; }
+      outBuf += s;
+      const lines = outBuf.split(/\r?\n/);
+      outBuf = lines.pop() || '';
+      for (const raw of lines) {
+        const line = raw.trim();
+        const m = /^VARC_ASR\|(.+)\|(\d{1,3})$/.exec(line);
+        if (m && onProgress) onProgress(parseInt(m[2], 10), m[1]);
+        if (line.startsWith('VARC_RESULT|')) {
+          try { result = JSON.parse(line.slice('VARC_RESULT|'.length)); } catch (_) {}
+        }
+      }
+    };
+    child.stdout.on('data', (d) => consume(d, false));
+    child.stderr.on('data', (d) => consume(d, true));
+    child.on('error', (e) => { clearTimeout(timer); reject(new Error('无法启动文案提取：' + e.message)); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (result) return resolve(result);
+      reject(new Error(`文案提取未完成（退出码 ${code}）${errTail ? '：' + errTail.slice(-300) : ''}`));
+    });
+  });
+}
+
 function resolveBgm(cfg, name, duration) {
   const mode = cfg.bgmMode || 'none';
   if (mode === 'none') return null;
@@ -913,6 +960,7 @@ function runJob(job) {
   if (job.kind === 'align') return runAlignJob(job);
   if (job.kind === 'split') return runSplitJob(job);
   if (job.kind === 'ai-meta') return runAiMetaJob(job);
+  if (job.kind === 'transcript') return runTranscriptJob(job);
   return runConvertJob(job);
 }
 
@@ -1343,15 +1391,61 @@ function runSplitJob(job) {
 }
 
 // ---------- AI / 第三方中转 API 封面与标题 ----------
-function loadAiConfig() {
-  try {
-    const c = JSON.parse(fs.readFileSync(AI_CONFIG_FILE, 'utf8'));
-    return c && typeof c === 'object' ? c : {};
-  } catch (_) { return {}; }
+// AI 配置按「文本 / 生图 / 生视频」三组独立保存：每组各自拥有 Base URL、API Key、Model
+function emptyAiGroups() {
+  return {
+    text: { baseUrl: '', apiKey: '', model: '' },
+    image: { baseUrl: '', apiKey: '', model: '' },
+    video: { baseUrl: '', apiKey: '', model: '' },
+  };
 }
-function saveAiConfig(c) {
+function normalizeAiConfig(c) {
+  const out = emptyAiGroups();
+  if (!c || typeof c !== 'object') return out;
+  for (const g of ['text', 'image', 'video']) {
+    const src = c[g] || {};
+    out[g] = {
+      baseUrl: String(src.baseUrl || '').trim().replace(/\/+$/, ''),
+      apiKey: String(src.apiKey || '').trim(),
+      model: String(src.model || '').trim(),
+    };
+  }
+  // 兼容旧版扁平配置：baseUrl / apiKey / textModel / imageModel
+  if (!out.text.baseUrl && c.baseUrl) {
+    out.text = {
+      baseUrl: String(c.baseUrl).trim().replace(/\/+$/, ''),
+      apiKey: String(c.apiKey || '').trim(),
+      model: String(c.textModel || '').trim(),
+    };
+    if (c.imageModel) {
+      out.image = {
+        baseUrl: out.text.baseUrl, apiKey: out.text.apiKey,
+        model: String(c.imageModel).trim(),
+      };
+    }
+  }
+  return out;
+}
+function loadAiConfig() {
+  try { return normalizeAiConfig(JSON.parse(fs.readFileSync(AI_CONFIG_FILE, 'utf8'))); }
+  catch (_) { return emptyAiGroups(); }
+}
+function saveAiConfig(next) {
+  const cur = loadAiConfig();
+  const out = emptyAiGroups();
+  for (const g of ['text', 'image', 'video']) {
+    const input = (next && next[g]) || {};
+    const prev = cur[g] || {};
+    // 只更新某一组时，未提交的其它组保持原值，避免清空其 URL / Model
+    out[g] = {
+      baseUrl: input.baseUrl !== undefined ? String(input.baseUrl).trim().replace(/\/+$/, '') : prev.baseUrl,
+      apiKey: input.clearKey ? '' : (String(input.apiKey || '').trim() || prev.apiKey),
+      model: input.model !== undefined ? String(input.model).trim() : prev.model,
+    };
+  }
   fs.mkdirSync(path.dirname(AI_CONFIG_FILE), { recursive: true });
-  fs.writeFileSync(AI_CONFIG_FILE, JSON.stringify(c, null, 2), 'utf8');
+  fs.writeFileSync(AI_CONFIG_FILE, JSON.stringify(out, null, 2), 'utf8');
+  return out;
 }
 function grabFrame(ffmpeg, input, at, out) {
   return new Promise((done) => {
@@ -1362,21 +1456,17 @@ function grabFrame(ffmpeg, input, at, out) {
     c.on('close', (code) => done(code === 0 && fs.existsSync(out)));
   });
 }
-// 内置免费 AI 通道：文本采用 GitHub 开源清单（mnfst/awesome-free-llm-apis）收录的免 Key 免费推理端点，
-// 按优先级自动故障转移（Kilo Code → OVHcloud → LLM7 → Pollinations）；
-// 封面采用 Pollinations 免 Key 出图（自动等待 45s 限流冷却）→ 本机 SD WebUI（如已启动）→ 本地关键帧兜底。
+// 内置免费 AI 仅保留文本通道（GitHub 开源清单 mnfst/awesome-free-llm-apis 收录的免 Key 端点），
+// 按优先级自动故障转移（Kilo Code → OVHcloud → LLM7 → Pollinations），用于基于视频文案生成标题与封面画面提示词。
+// 生图 / 生视频不使用免费通道：需在对应分组填写独立 Base URL + API Key + Model；未配置时封面直接取视频关键帧 + 标题叠字。
 const FREE_TEXT_PROVIDERS = [
   { name: 'Kilo Code', url: 'https://api.kilo.ai/api/gateway/chat/completions', model: 'kilo-auto/free' },
   { name: 'OVHcloud', url: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model: 'gpt-oss-20b' },
   { name: 'LLM7', url: 'https://api.llm7.io/v1/chat/completions', model: 'gpt-oss:20b' },
   { name: 'Pollinations', url: 'https://text.pollinations.ai/openai', model: 'openai' },
 ];
-const FREE_AI_IMAGE_URL = 'https://image.pollinations.ai/prompt/';
 let freeTextCursor = 0;
 let lastFreeTextProvider = '';
-let lastFreeImageProvider = '';
-let freeImageCooldownUntil = 0;
-const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function freeAiChat(messages, timeoutMs = 60000) {
   const errs = [];
@@ -1410,62 +1500,6 @@ function isImageBuffer(buf) {
     (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) ||
     (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP');
 }
-async function freeAiImage(prompt, timeoutMs = 120000) {
-  const errs = [];
-  // 1) Pollinations 匿名免 Key：免费层限 1 张 / 45 秒，按返回提示等待冷却后自动重试
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const waitMs = freeImageCooldownUntil - Date.now();
-    if (waitMs > 0) await delay(Math.min(waitMs, 50000));
-    const seed = Math.floor(Math.random() * 1000000);
-    const u = FREE_AI_IMAGE_URL + encodeURIComponent(prompt) +
-      `?width=1280&height=720&model=flux&seed=${seed}&nologo=true`;
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
-    try {
-      const r = await fetch(u, { signal: ctl.signal });
-      const buf = Buffer.from(await r.arrayBuffer());
-      if (!r.ok) {
-        let msg = `HTTP ${r.status}`;
-        try {
-          const j = JSON.parse(buf.toString('utf8'));
-          const detail = j.error?.message || j.message || '';
-          const m = /Retry after (\d+)s/i.exec(detail);
-          if (m) freeImageCooldownUntil = Date.now() + Number(m[1]) * 1000 + 1000;
-          if (detail) msg += ' ' + detail;
-        } catch (_) {}
-        throw new Error(msg);
-      }
-      if (!isImageBuffer(buf)) throw new Error('返回内容不是有效图片');
-      lastFreeImageProvider = 'Pollinations';
-      return buf;
-    } catch (e) {
-      errs.push('Pollinations: ' + e.message);
-    } finally { clearTimeout(timer); }
-  }
-  // 2) 本机 Stable Diffusion WebUI（启动参数需带 --api，完全离线免费）
-  for (const base of ['http://127.0.0.1:7860', 'http://127.0.0.1:7680']) {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 20000);
-    try {
-      const r = await fetch(base + '/sdapi/v1/txt2img', {
-        method: 'POST', signal: ctl.signal,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, steps: 20, width: 768, height: 432, cfg_scale: 7 }),
-      });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const d = await r.json();
-      const b64 = d.images?.[0];
-      if (!b64) throw new Error('未返回图片');
-      const buf = Buffer.from(b64, 'base64');
-      if (!isImageBuffer(buf)) throw new Error('返回内容不是有效图片');
-      lastFreeImageProvider = '本地 SD WebUI';
-      return buf;
-    } catch (e) {
-      errs.push('本地 SD WebUI: ' + e.message);
-    } finally { clearTimeout(timer); }
-  }
-  throw new Error('免费封面通道全部失败：' + errs.join('；'));
-}
 
 async function aiChat(baseUrl, apiKey, model, messages, timeoutMs = 60000) {
   const u = baseUrl.replace(/\/+$/, '') + '/chat/completions';
@@ -1484,20 +1518,36 @@ async function aiChat(baseUrl, apiKey, model, messages, timeoutMs = 60000) {
 }
 async function aiImage(baseUrl, apiKey, model, prompt, timeoutMs = 120000) {
   const u = baseUrl.replace(/\/+$/, '') + '/images/generations';
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), timeoutMs);
-  try {
-    const r = await fetch(u, {
-      method: 'POST', signal: ctl.signal,
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
-      body: JSON.stringify({ model, prompt, n: 1, size: '1024x1024', response_format: 'b64_json' }),
-    });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error?.message || `HTTP ${r.status}`);
-    const b64 = d.data?.[0]?.b64_json || d.data?.[0]?.url;
-    if (!b64) throw new Error('接口未返回图片');
-    return b64.startsWith('http') ? { url: b64 } : { b64 };
-  } finally { clearTimeout(timer); }
+  const variants = [
+    { size: '1792x1024', response_format: 'b64_json' },
+    { size: '1024x1024', response_format: 'b64_json' },
+    { size: '1024x1024' },
+  ];
+  const errs = [];
+  for (const v of variants) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const r = await fetch(u, {
+        method: 'POST', signal: ctl.signal,
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
+        body: JSON.stringify(Object.assign({ model, prompt, n: 1 }, v)),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error?.message || `HTTP ${r.status}`);
+      const item = d.data?.[0] || {};
+      const b64 = item.b64_json || item.url || (typeof d.image === 'string' ? d.image : '');
+      if (!b64) throw new Error('接口未返回图片');
+      const buf = b64.startsWith('http')
+        ? Buffer.from(await (await fetch(b64)).arrayBuffer())
+        : Buffer.from(b64, 'base64');
+      if (!isImageBuffer(buf)) throw new Error('返回内容不是有效图片');
+      return buf;
+    } catch (e) {
+      errs.push(e.message);
+    } finally { clearTimeout(timer); }
+  }
+  throw new Error('生图接口失败：' + errs.join('；'));
 }
 function fallbackCover(ffmpeg, input, title, out) {
   return new Promise((done) => {
@@ -1510,14 +1560,86 @@ function fallbackCover(ffmpeg, input, title, out) {
     c.on('close', (code) => done(code === 0 && fs.existsSync(out)));
   });
 }
+// 文案提取：去 BGM 保留人声 → 识别字幕 → 导出 TXT 与带时间码 SRT
+function runTranscriptJob(job) {
+  return new Promise((resolve) => {
+    const item = job.items[0];
+    job.status = 'running'; job.startedAt = Date.now(); item.status = 'running';
+    const cfg = job.cfg || {};
+    const doSep = cfg.removeBgm !== false;
+    const fmt = cfg.format || 'both';
+    const wantTxt = fmt === 'both' || fmt === 'txt';
+    const wantSrt = fmt === 'both' || fmt === 'srt';
+    let sepDir = null;
+    item.stage = '探测视频…'; item.progress = 2;
+    (async () => {
+      const probe = await probeOne(item.path);
+      if (probe.error) throw new Error(probe.error);
+      const dur = Number(probe.duration) || 0;
+      let asrInput = item.path;
+      if (doSep) {
+        item.stage = 'AI 去 BGM 保留人声…'; item.progress = 3;
+        const sep = await separateVocals(item.path, (pct) => {
+          item.stage = `AI 去 BGM 保留人声 ${pct}%`;
+          item.progress = 3 + Math.round(pct * 0.57);
+        }, (child) => { job.child = child; }, dur);
+        asrInput = sep.vocalsFile; sepDir = sep.sepDir;
+      }
+      const outTxt = wantTxt ? siblingOutput(item.path, '文案', '.txt') : '';
+      const outSrt = wantSrt ? siblingOutput(item.path, '字幕', '.srt') : '';
+      item.stage = '识别字幕文案…'; item.progress = 62;
+      item.parallel = false;
+      const res = await extractTranscript(asrInput, outTxt, outSrt, (pct, stage) => {
+        item.stage = `识别字幕 · ${stage} ${pct}%`;
+        item.progress = 62 + Math.round(pct * 0.36);
+      }, (child) => { job.child = child; });
+      if (!res.chars) throw new Error(res.error || '未能识别到任何文案内容（可检查音频或安装 faster-whisper）');
+      item.transcriptInfo = {
+        source: res.source, chars: res.chars, segments: res.segments,
+        txtFile: res.txtFile, srtFile: res.srtFile,
+        removeBgm: doSep, elapsed: res.elapsed,
+      };
+      item.output = res.srtFile || res.txtFile;
+      item.status = 'done'; item.progress = 100; item.stage = '';
+      logLine(`[${job.id}] 文案提取完成（${res.source}，${res.chars} 字，${res.segments} 段）：` +
+        `${res.txtFile || ''}${res.srtFile ? ' | ' + res.srtFile : ''}` +
+        `（总耗时 ${((Date.now() - job.startedAt) / 1000).toFixed(1)}s）`);
+      if (sepDir) { try { fs.rmSync(sepDir, { recursive: true, force: true }); } catch (_) {} }
+      finishItem(job, resolve);
+    })().catch((e) => {
+      if (sepDir) { try { fs.rmSync(sepDir, { recursive: true, force: true }); } catch (_) {} }
+      if (job.queueRemoved) { item.status = 'cancelled'; item.error = ''; }
+      else {
+        item.status = 'error'; item.error = e.message || String(e);
+        job.errors.push(item.name + ': ' + item.error);
+      }
+      item.stage = ''; job.child = null;
+      logLine(`[${job.id}] 文案提取失败：${item.name} - ${item.error || '已取消'}`);
+      finishItem(job, resolve);
+    });
+  });
+}
+
+function mergeAiGroups(saved, override) {
+  const out = normalizeAiConfig(saved);
+  if (!override || typeof override !== 'object') return out;
+  for (const g of ['text', 'image', 'video']) {
+    const o = override[g];
+    if (!o || typeof o !== 'object') continue;
+    if (o.baseUrl !== undefined) out[g].baseUrl = String(o.baseUrl).trim().replace(/\/+$/, '');
+    if (o.apiKey) out[g].apiKey = String(o.apiKey).trim();
+    if (o.model !== undefined) out[g].model = String(o.model).trim();
+  }
+  return out;
+}
+
 function runAiMetaJob(job) {
   return new Promise((resolve) => {
     const item = job.items[0];
     job.status = 'running'; job.startedAt = Date.now(); item.status = 'running';
-    const override = Object.fromEntries(Object.entries(job.cfg.ai || {}).filter(([, v]) => v !== '' && v !== null && v !== undefined));
-    const cfg = Object.assign({}, loadAiConfig(), override);
+    const cfg = mergeAiGroups(loadAiConfig(), job.cfg.ai);
     const channel = CHANNELS[job.cfg.channel] || CHANNELS.general;
-    item.stage = '抽取关键帧…'; item.progress = 10;
+    item.stage = '提取视频文案…'; item.progress = 8;
     (async () => {
       const probe = await probeOne(item.path);
       if (probe.error) throw new Error(probe.error);
@@ -1533,86 +1655,77 @@ function runAiMetaJob(job) {
       }
       const base = path.basename(item.path, path.extname(item.path));
       let title = base.replace(/[_-]+/g, ' ').trim();
-      let coverPrompt = `${title}, cinematic video thumbnail, high contrast, sharp subject, no text`;
+      let coverPrompt = '';
       let source = 'local';
       let apiError = '';
+      let textProvider = '';
+      let coverSource = 'local';
 
-      const useCustom = !!(cfg.apiKey && cfg.baseUrl);
-      if (useCustom) {
-        item.stage = 'AI 生成标题…'; item.progress = 35;
+      // 1) 先提取视频文案内容（字幕文件 / 内嵌字幕轨 / 本地语音识别），标题必须基于文案
+      const transcriptFile = siblingOutput(item.path, '文案', '.txt');
+      let tr = { chars: 0, source: '' };
+      try {
+        tr = await extractTranscript(item.path, transcriptFile, '', (pct, stage) => {
+          item.stage = `提取视频文案 · ${stage} ${pct}%`;
+          item.progress = 8 + Math.round(pct * 0.27);
+        }, (child) => { job.child = child; });
+      } catch (e) {
+        apiError = '文案提取：' + e.message;
+        logLine(`[${job.id}] 文案提取异常：${e.message}`);
+      }
+      const transcript = tr.chars ? fs.readFileSync(transcriptFile, 'utf8').trim().slice(0, 5000) : '';
+      logLine(`[${job.id}] 文案提取结果：${tr.chars} 字（${tr.source || '无'}）`);
+
+      // 2) 文案存在才调用文本模型；没有文案绝不凭文件名瞎猜标题
+      if (transcript) {
+        const prompt =
+          `你是 ${channel.name || '视频'} 平台的内容编辑。请严格根据下方【视频文案】的实际内容生成标题与封面画面提示词，` +
+          `不得凭文件名猜测剧情或编造文案中没有的情节。\n` +
+          `【视频文案】\n${transcript}\n【参考信息】文件名：${base}；时长约 ${Math.round(dur)} 秒\n` +
+          `输出：\n1) 一个准确概括文案核心、吸引点击但不夸大的中文标题（不超过 30 字）；\n` +
+          `2) 一句英文封面画面提示词（仅描述文案里实际出现的人物、场景与冲突，不含任何文字，适合生成 16:9 封面）。\n` +
+          `仅返回合法 JSON：{"title":"...","coverPrompt":"..."}`;
+        const messages = [
+          { role: 'system', content: '你是专业的视频内容编辑，只返回合法 JSON，不要输出 Markdown 代码块或额外解释。' },
+          { role: 'user', content: prompt },
+        ];
+        item.stage = '根据文案生成标题…'; item.progress = 40;
         try {
-          const content = [{
-            type: 'text',
-            text: `你是 ${channel.name || '视频'} 平台的内容编辑。根据视频关键帧与文件名，生成：\n` +
-              `1) 一个吸引点击但不夸大的中文标题（不超过 30 字）；\n` +
-              `2) 一句英文封面画面提示词（不含文字，适合生成 16:9 封面）。\n` +
-              `仅返回 JSON：{"title":"...","coverPrompt":"..."}。文件名：${base}`,
-          }];
-          for (const f of frames) {
-            content.push({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + fs.readFileSync(f).toString('base64') } });
-          }
-          const text = await aiChat(cfg.baseUrl, cfg.apiKey, cfg.textModel || 'gpt-4o-mini',
-            [{ role: 'user', content }]);
+          const text = (cfg.text.baseUrl && cfg.text.apiKey)
+            ? await aiChat(cfg.text.baseUrl, cfg.text.apiKey, cfg.text.model || 'gpt-4o-mini', messages)
+            : await freeAiChat(messages);
+          textProvider = (cfg.text.baseUrl && cfg.text.apiKey) ? '自定义文本模型' : lastFreeTextProvider;
           const m = /\{[\s\S]*\}/.exec(text);
-          if (m) {
-            const d = JSON.parse(m[0]);
-            if (d.title) title = String(d.title).trim().slice(0, 60);
-            if (d.coverPrompt) coverPrompt = String(d.coverPrompt).trim();
-          }
-          source = 'ai';
-          logLine(`[${job.id}] 自定义 API 标题生成成功：${title}`);
-        } catch (e) { apiError = '标题接口：' + e.message; logLine(`[${job.id}] 自定义 API 标题失败：${e.message}`); }
-      } else {
-        // 默认使用内置免费 AI 通道，无需任何 API Key
-        item.stage = '内置免费 AI 生成标题…'; item.progress = 35;
-        try {
-          const text = await freeAiChat([
-            { role: 'system', content: '你是专业的视频内容编辑，只返回合法 JSON，不要输出 Markdown 代码块或额外解释。' },
-            { role: 'user', content: `你是 ${channel.name || '视频'} 平台的内容编辑。根据文件名生成：\n` +
-              `1) 一个吸引点击但不夸大的中文标题（不超过 30 字）；\n` +
-              `2) 一句英文封面画面提示词（画面描述，不含任何文字，适合生成 16:9 封面）。\n` +
-              `仅返回 JSON：{"title":"...","coverPrompt":"..."}。文件名：${base}；视频时长约 ${Math.round(dur)} 秒` },
-          ]);
-          const m = /\{[\s\S]*\}/.exec(text);
-          if (m) {
-            const d = JSON.parse(m[0]);
-            if (d.title) title = String(d.title).trim().slice(0, 60);
-            if (d.coverPrompt) coverPrompt = String(d.coverPrompt).trim().replace(/,?\s*(with\s+)?(bold\s+)?title text overlay/gi, '');
-          }
-          source = 'free-ai';
-          logLine(`[${job.id}] 内置免费 AI 标题生成成功（${lastFreeTextProvider}）：${title}`);
+          if (!m) throw new Error('模型未返回合法 JSON');
+          const d = JSON.parse(m[0]);
+          if (!d.title) throw new Error('模型未返回标题');
+          title = String(d.title).trim().slice(0, 60);
+          coverPrompt = String(d.coverPrompt || '').trim().replace(/,?\s*(with\s+)?(bold\s+)?title text overlay/gi, '');
+          source = (cfg.text.baseUrl && cfg.text.apiKey) ? 'ai-title-from-transcript' : 'free-ai-title-from-transcript';
+          logLine(`[${job.id}] 文案驱动标题生成成功（${textProvider}）：${title}`);
         } catch (e) {
-          apiError = '免费标题接口：' + e.message;
-          logLine(`[${job.id}] 内置免费 AI 标题失败，改用本地标题：${e.message}`);
+          apiError += (apiError ? '；' : '') + '标题接口：' + e.message;
+          logLine(`[${job.id}] 文案驱动标题失败：${e.message}`);
         }
+      } else {
+        apiError += (apiError ? '；' : '') + '未获取到视频文案，未使用 AI 猜测标题（可提供字幕文件或安装 faster-whisper 后重试）';
+        logLine(`[${job.id}] ${apiError}`);
       }
 
+      // 3) 生图组单独配置：未配置 URL+Key+Model 时直接使用视频关键帧 + 标题叠字，不调用免费生图
       let coverFile = '';
-      if (source === 'free-ai') {
-        item.stage = '内置免费 AI 生成封面…'; item.progress = 65;
+      const img = cfg.image;
+      if (coverPrompt && img.baseUrl && img.apiKey && img.model) {
+        item.stage = '生图模型生成封面…'; item.progress = 70;
         try {
-          const buf = await freeAiImage(coverPrompt + ', cinematic, high contrast, no text, no logo');
+          const buf = await aiImage(img.baseUrl, img.apiKey, img.model, coverPrompt);
           coverFile = siblingOutput(item.path, 'AI封面', '.jpg');
           fs.writeFileSync(coverFile, buf);
-          logLine(`[${job.id}] 内置免费 AI 封面生成成功（${lastFreeImageProvider}）：${coverFile}`);
+          coverSource = 'ai-image';
+          logLine(`[${job.id}] 生图模型封面生成成功：${coverFile}`);
         } catch (e) {
-          apiError += (apiError ? '；' : '') + '免费封面接口：' + e.message;
-          logLine(`[${job.id}] 内置免费 AI 封面失败，改用本地关键帧：${e.message}`);
-        }
-      } else if (useCustom && cfg.imageModel && source === 'ai') {
-        item.stage = 'AI 生成封面…'; item.progress = 65;
-        try {
-          const img = await aiImage(cfg.baseUrl, cfg.apiKey, cfg.imageModel, coverPrompt);
-          coverFile = siblingOutput(item.path, 'AI封面', '.png');
-          if (img.b64) fs.writeFileSync(coverFile, Buffer.from(img.b64, 'base64'));
-          else {
-            const r = await fetch(img.url);
-            fs.writeFileSync(coverFile, Buffer.from(await r.arrayBuffer()));
-          }
-          logLine(`[${job.id}] AI 封面生成成功：${coverFile}`);
-        } catch (e) {
-          apiError += (apiError ? '；' : '') + '封面接口：' + e.message;
-          logLine(`[${job.id}] AI 封面失败，改用本地关键帧：${e.message}`);
+          apiError += (apiError ? '；' : '') + '生图接口：' + e.message;
+          logLine(`[${job.id}] 生图模型封面失败，改用本地关键帧：${e.message}`);
         }
       }
       if (!coverFile) {
@@ -1623,12 +1736,16 @@ function runAiMetaJob(job) {
           if (!fs.existsSync(f)) await grabFrame(FFMPEG, item.path, 0.3, f);
           fs.copyFileSync(f, coverFile);
         }
-        source = source === 'ai' ? 'ai-title+local-cover'
-          : (source === 'free-ai' ? 'free-ai-title+local-cover' : 'local');
+        coverSource = 'local-keyframe';
+        if (source !== 'local') source += '+local-cover';
       }
       const titleFile = siblingOutput(item.path, '标题', '.txt');
       fs.writeFileSync(titleFile, title + '\n', 'utf8');
-      item.aiMeta = { title, coverPrompt, coverFile, titleFile, source, apiError, channel: channel.name };
+      item.aiMeta = {
+        title, coverPrompt, coverFile, titleFile, source, apiError, channel: channel.name,
+        textProvider, coverSource,
+        transcriptFile: tr.chars ? transcriptFile : '', transcriptSource: tr.source, transcriptChars: tr.chars,
+      };
       item.output = coverFile;
       item.status = 'done'; item.progress = 100; item.stage = '';
       logLine(`[${job.id}] 封面与标题完成：${title} | ${coverFile} | ${titleFile}` +
@@ -1720,22 +1837,38 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/ai-config' && req.method === 'GET') {
       const c = loadAiConfig();
       return json(res, {
-        baseUrl: c.baseUrl || '', textModel: c.textModel || 'gpt-4o-mini',
-        imageModel: c.imageModel || '', hasKey: !!c.apiKey,
-        provider: (c.apiKey && c.baseUrl) ? 'custom' : 'free',
+        text: { baseUrl: c.text.baseUrl, model: c.text.model || 'gpt-4o-mini', hasKey: !!c.text.apiKey },
+        image: { baseUrl: c.image.baseUrl, model: c.image.model, hasKey: !!c.image.apiKey },
+        video: { baseUrl: c.video.baseUrl, model: c.video.model, hasKey: !!c.video.apiKey },
+        freeTextProviders: FREE_TEXT_PROVIDERS.map((x) => x.name),
       });
     }
     if (p === '/api/ai-config' && req.method === 'POST') {
       const body = await readBody(req);
-      const cur = loadAiConfig();
-      const next = {
-        baseUrl: String(body.baseUrl || '').trim().replace(/\/+$/, ''),
-        textModel: String(body.textModel || 'gpt-4o-mini').trim(),
-        imageModel: String(body.imageModel || '').trim(),
-        apiKey: body.clearKey ? '' : (body.apiKey ? String(body.apiKey).trim() : (cur.apiKey || '')),
+      const saved = saveAiConfig(body);
+      return json(res, {
+        ok: true,
+        text: { baseUrl: saved.text.baseUrl, model: saved.text.model, hasKey: !!saved.text.apiKey },
+        image: { baseUrl: saved.image.baseUrl, model: saved.image.model, hasKey: !!saved.image.apiKey },
+        video: { baseUrl: saved.video.baseUrl, model: saved.video.model, hasKey: !!saved.video.apiKey },
+      });
+    }
+    if (p === '/api/transcript' && req.method === 'POST') {
+      await runtimeReady;
+      const body = await readBody(req);
+      const src = String(body.path || '').trim();
+      if (!src || !fs.existsSync(src) || !fs.statSync(src).isFile()) {
+        return json(res, { error: '视频文件不存在' }, 400);
+      }
+      const job = {
+        id: 'job_' + (++jobSeq), kind: 'transcript', sessionId: body.sessionId || '',
+        cfg: { removeBgm: body.removeBgm !== false, format: body.format || 'both' },
+        items: [{ path: src, name: path.basename(src), status: 'pending', progress: 0 }],
+        index: 0, status: 'queued', errors: [], createdAt: Date.now(),
       };
-      saveAiConfig(next);
-      return json(res, { ok: true, hasKey: !!next.apiKey, baseUrl: next.baseUrl, textModel: next.textModel, imageModel: next.imageModel });
+      logLine(`[${job.id}] 文案提取已加入队列：${path.basename(src)}（去BGM ${job.cfg.removeBgm ? '是' : '否'}，格式 ${job.cfg.format}）`);
+      pushJob(job);
+      return json(res, { jobId: job.id });
     }
     if (p === '/api/ai-meta' && req.method === 'POST') {
       await runtimeReady;
@@ -2090,6 +2223,7 @@ function publicJob(j) {
       error: it.error, target: it.target, probe: it.probe, command: it.command,
       bgm: it.bgm, beatSync: it.beatSync,
       alignInfo: it.alignInfo, splitOutputs: it.splitOutputs, aiMeta: it.aiMeta,
+      transcriptInfo: it.transcriptInfo,
     })),
   };
 }
