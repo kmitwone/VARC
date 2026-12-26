@@ -416,7 +416,7 @@ function probeOne(file) {
     execFile(
       FFPROBE,
       ['-v', 'error', '-show_entries',
-        'format=duration,size,format_name:stream=index,codec_type,codec_name,width,height,r_frame_rate,side_data_list,tags',
+        'format=duration,size,format_name:stream=index,codec_type,codec_name,width,height,r_frame_rate,start_time,duration,side_data_list,tags',
         '-of', 'json', file],
       { maxBuffer: 16 * 1024 * 1024, windowsHide: true },
       (err, stdout, stderr) => {
@@ -449,6 +449,8 @@ function probeOne(file) {
             duration: Number(info.format && info.format.duration) || 0,
             size,
             videoCodec: v.codec_name,
+            videoStart: Number(v.start_time) || 0,
+            audioStart: a ? (Number(a.start_time) || 0) : 0,
             hasAudio: !!a,
             audioCodec: a ? a.codec_name : null,
             ratio: height ? +(width / height).toFixed(3) : 0,
@@ -614,9 +616,9 @@ function buildArgs(cfg, input, output, probe, audioOpts = {}, opts = {}) {
     if (f.complex) parts.push(f.complex);
     else parts.push(`[0:v]${f.vf}[v]`);
     const dur = Math.max(1, Number(probe.duration) || 60);
-    // 显式把人声/原声轨的起始 PTS 归零，不增删采样，避免 amix 按时间戳补齐时引入前置静音
-    const baseRaw = vocalsIdx ? `[${vocalsIdx}:a]` : '[0:a]';
-    parts.push(`${baseRaw}asetpts=PTS-STARTPTS[base]`);
+    // 分离出的人声轨从 0 开始；源文件原声轨保留其原始起始 PTS，避免改变源音画相对关系
+    const baseRaw = vocalsIdx ? `[${vocalsIdx}:a]asetpts=PTS-STARTPTS` : '[0:a]';
+    parts.push(`${baseRaw}[base]`);
     const baseA = '[base]';
     if (bgmIdx) {
       // gainDb 将不同来源的曲目统一到接近的响度，避免部分 CC0 音频本身过轻导致几乎听不见
@@ -691,7 +693,12 @@ function uniqueOutput(input, tw, th, label, outDir) {
 
 // 并行方案：视频轨已编码为临时无声视频，这里只混音并无损封装视频流
 function buildMuxArgs(cfg, videoTemp, audioOpts, probe, output) {
-  const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', videoTemp];
+  // 纯视频编码会把视频起始 PTS 归一化到 0；若源文件视频流本身晚于音频流开始，
+  // 混流时必须补回这段起始差，否则声音会整体提前/滞后（典型 0.16s，长视频更易察觉）
+  const avStart = (Number(probe.videoStart) || 0) - (Number(probe.audioStart) || 0);
+  const args = ['-y', '-hide_banner', '-loglevel', 'error'];
+  if (Math.abs(avStart) > 0.001) args.push('-itsoffset', avStart.toFixed(6));
+  args.push('-i', videoTemp);
   const vocalsFile = audioOpts.vocalsFile || '';
   const bgmFile = audioOpts.bgmFile || '';
   let idx = 1;
